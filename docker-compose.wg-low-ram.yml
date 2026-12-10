@@ -62,9 +62,8 @@ services:
       - ./db:/floppy/db
       - ./backups:/floppy/backups
     ports:
-      - "8000:8000"
+      - "7840:8000"
     # Hard RAM cap so Floppy can never starve Jellyfin.
-    # If a huge week-1 import OOMs, bump temporarily to 768m, then lower back to 512m.
     mem_limit: 512m
     networks:
       - floppy-net
