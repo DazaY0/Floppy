@@ -35,7 +35,6 @@ from app.stats_podcast import _get_podcast_runtime_minutes
 from app.stats_time import _get_music_runtime_minutes
 from app.stats_utils import (
     _coerce_genre_list,
-    _get_entry_play_dates,
     _localize_datetime,
 )
 
@@ -92,6 +91,20 @@ def _overlap_day_filter(day_start, day_end):
     )
 
 
+def _day_in_entry_play_dates(day, start_local, end_local, created_at) -> bool:
+    """Return whether ``day`` falls in ``_get_entry_play_dates`` in O(1) time."""
+    if start_local is not None or end_local is not None:
+        if start_local is not None and end_local is not None:
+            return start_local <= day <= max(end_local, start_local)
+        single = start_local or end_local
+        return day == single
+    if created_at:
+        created_local = _localize_datetime(created_at)
+        if created_local:
+            return created_local.date() == day
+    return False
+
+
 def _bucket_overlap_rows(rows, day_list_set):
     """Bucket already-fetched Media-style rows by every day they overlap.
 
@@ -101,6 +114,10 @@ def _bucket_overlap_rows(rows, day_list_set):
     range-wide query can stand in for what used to be one query per day.
     """
     buckets = defaultdict(list)
+    if not day_list_set:
+        return buckets
+    min_day = min(day_list_set)
+    max_day = max(day_list_set)
     for row in rows:
         start_dt = row.get("start_date")
         end_dt = row.get("end_date")
@@ -111,9 +128,12 @@ def _bucket_overlap_rows(rows, day_list_set):
                 continue
             if start_day > end_day:
                 start_day, end_day = end_day, start_day
-            for day in _iter_day_range(start_day, end_day):
-                if day in day_list_set:
-                    buckets[day].append(row)
+            clamped_start = max(start_day, min_day)
+            clamped_end = min(end_day, max_day)
+            if clamped_start <= clamped_end:
+                for day in _iter_day_range(clamped_start, clamped_end):
+                    if day in day_list_set:
+                        buckets[day].append(row)
         elif start_dt:
             day = _normalize_day_value(start_dt)
             if day in day_list_set:
@@ -1611,16 +1631,12 @@ def build_stats_for_day(
             start_dt = row.get("start_date")
             start_local = _localize_datetime(start_dt).date() if start_dt else None
             end_local = _localize_datetime(end_dt).date() if end_dt else None
-            entry_days = _get_entry_play_dates(
-                SimpleNamespace(
-                    start_date=start_dt,
-                    end_date=end_dt,
-                    created_at=row.get("created_at"),
+            if (
+                row.get("item_id")
+                and _day_in_entry_play_dates(
+                    day, start_local, end_local, row.get("created_at")
                 )
-            )
-            if (row.get("item_id") and day in entry_days) and row.get(
-                "item_id"
-            ) not in game_rollup_days_counted:
+            ) and row.get("item_id") not in game_rollup_days_counted:
                 rollup = game_rollups.setdefault(
                     row.get("item_id"),
                     {

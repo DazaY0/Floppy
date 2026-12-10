@@ -1861,10 +1861,10 @@ if not CELERY_TASK_SOFT_TIME_LIMIT:
 # interactive work strands it behind every background batch.
 CELERY_TASK_PRIORITY_INTERACTIVE = 0
 CELERY_TASK_PRIORITY_FOLLOWUP = 3
-# A background Statistics sync yields to webhooks (0) but, on the minimal-tier
-# combined worker, still drains ahead of FOLLOWUP imports and backfills: at 3 a
-# chunk of the old refresh run could wait behind them indefinitely (#1272).
-CELERY_TASK_PRIORITY_STATISTICS_SYNC = 1
+# On FLOPPY_MINIMAL_SERVICES (single-worker WG setup), run background stats
+# syncs behind manual imports (priority 5) so a multi-year game import's stats
+# rebuild cannot starve queued imports; keep it ahead of low-priority backfills (9).
+CELERY_TASK_PRIORITY_STATISTICS_SYNC = 6 if FLOPPY_MINIMAL_SERVICES else 1
 CELERY_TASK_PRIORITY_DEFAULT = 5
 CELERY_TASK_PRIORITY_BACKGROUND = 9
 # Celery copies task_default_priority onto every task before it consults the
