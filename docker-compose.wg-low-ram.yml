@@ -21,7 +21,7 @@ services:
       - redis
     environment:
       - TZ=Europe/Berlin
-      - SECRET=${SECRET:?Set SECRET in .env (run: echo "SECRET=$(openssl rand -hex 32)" > .env)}
+      - "SECRET=${SECRET:?Set SECRET in .env}"
       - REDIS_URL=redis://redis:6379
       - FLOPPY_REDIS_MAXMEMORY=64mb
 
