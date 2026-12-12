@@ -274,3 +274,83 @@ class AdapterRegistryTests(TestCase):
         )
 
         self.assertIsNone(outbound.get_adapter(binding))
+
+
+class JellyfinAdapterTests(TestCase):
+    """Cover Jellyfin watched-state movie and episode resolution."""
+
+    def setUp(self):
+        from integrations.models import JellyfinAccount
+
+        self.user = get_user_model().objects.create_user(username="jf-adapter-owner")
+        self.account = JellyfinAccount.objects.create(
+            user=self.user,
+            base_url="https://jellyfin.example",
+            api_key=encrypt("secret"),
+            jellyfin_user_id="jf-user-1",
+            server_id="jf-server-1",
+        )
+        self.adapter = JellyfinStateAdapter(self.account)
+
+    def test_resolves_movie_with_movie_item_type_and_external_link_fallback(self):
+        from app.models import ItemProviderLink
+
+        movie, _ = Item.objects.get_or_create(
+            media_id="603",
+            source=Sources.TMDB.value,
+            media_type=MediaTypes.MOVIE.value,
+            defaults={"title": "The Matrix"},
+        )
+        ItemProviderLink.objects.create(
+            item=movie,
+            provider=Sources.IMDB.value,
+            provider_media_id="tt0133093",
+            provider_media_type=MediaTypes.MOVIE.value,
+        )
+
+        with patch.object(
+            self.adapter.client,
+            "find_item_by_provider_id",
+            side_effect=[None, {"Id": "jf-movie-1"}],
+        ) as mock_find:
+            resolved = self.adapter.resolve_external_id(movie)
+
+        self.assertEqual(resolved, "jf-movie-1")
+        self.assertEqual(
+            mock_find.call_args_list[0].kwargs["include_item_types"],
+            "Movie",
+        )
+        self.assertEqual(mock_find.call_args_list[1].args, ("Imdb", "tt0133093"))
+
+    def test_resolves_episode_via_parent_series_and_episode_numbers(self):
+        """Episodes must resolve through their Series item, not episode-level IDs."""
+        episode, _ = Item.objects.get_or_create(
+            media_id="1668",
+            source=Sources.TMDB.value,
+            media_type=MediaTypes.EPISODE.value,
+            season_number=2,
+            episode_number=5,
+            defaults={"title": "Friends"},
+        )
+
+        with (
+            patch.object(
+                self.adapter.client,
+                "find_item_by_provider_id",
+                return_value={"Id": "jf-series-1"},
+            ) as mock_find_series,
+            patch.object(
+                self.adapter.client,
+                "find_episode_in_series",
+                return_value={"Id": "jf-ep-205"},
+            ) as mock_find_ep,
+        ):
+            resolved = self.adapter.resolve_external_id(episode)
+
+        self.assertEqual(resolved, "jf-ep-205")
+        mock_find_series.assert_called_once_with(
+            "Tmdb",
+            "1668",
+            include_item_types="Series",
+        )
+        mock_find_ep.assert_called_once_with("jf-series-1", 2, 5)

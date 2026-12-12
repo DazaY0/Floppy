@@ -450,3 +450,78 @@ class JellyfinViewTests(TestCase):
         props = self._account_connection_props(response)
         self.assertTrue(props["attention"])
         self.assertEqual(props["messages"]["attention"][:len(hint)], hint)
+
+    @patch("integrations.views.tasks.pull_jellyfin_history.delay")
+    @patch("integrations.views.JellyfinClient.get_current_user")
+    @patch("integrations.views.JellyfinClient.healthcheck")
+    def test_connect_and_disconnect_manage_watched_state_sync_binding(
+        self,
+        mock_healthcheck,
+        mock_current_user,
+        _mock_pull,
+    ):
+        """Connecting Jellyfin creates a SyncBinding so Watched-state sync lists it."""
+        from integrations.models import SyncBinding, SyncBindingStatus, SyncClientKind
+
+        mock_healthcheck.return_value = {"Id": "server-sync-1"}
+        mock_current_user.return_value = {"Id": "jf-sync-1", "Name": "danny"}
+
+        self.client.post(
+            reverse("jellyfin_connect"),
+            {
+                "base_url": "https://jellyfin.local:8096",
+                "api_key": "jf-key",
+                "name": "WG Jellyfin",
+            },
+        )
+
+        binding = SyncBinding.objects.get(
+            user=self.user,
+            client_kind=SyncClientKind.JELLYFIN.value,
+        )
+        self.assertEqual(binding.instance_key, "server-sync-1")
+        self.assertEqual(binding.profile_key, "jf-sync-1")
+        self.assertEqual(binding.label, "WG Jellyfin")
+        self.assertEqual(binding.status, SyncBindingStatus.PENDING.value)
+
+        sync_page = self.client.get(
+            reverse("provider_detail", args=["jellyfin"]) + "?tab=sync"
+        )
+        self.assertContains(sync_page, "WG Jellyfin")
+        self.assertNotContains(sync_page, "No connections yet.")
+
+        self.client.post(reverse("jellyfin_disconnect"))
+        self.assertFalse(
+            SyncBinding.objects.filter(
+                user=self.user,
+                client_kind=SyncClientKind.JELLYFIN.value,
+            ).exists()
+        )
+
+    def test_existing_connected_account_appears_in_watched_state_sync(self):
+        """Pre-existing JellyfinAccount rows self-heal into Watched-state sync."""
+        from integrations.models import SyncBinding, SyncClientKind
+
+        JellyfinAccount.objects.create(
+            user=self.user,
+            name="Existing Server",
+            base_url="https://jellyfin.local:8096",
+            api_key="encrypted",
+            jellyfin_user_id="jf-existing",
+            server_id="srv-existing",
+        )
+
+        response = self.client.get(
+            reverse("provider_detail", args=["jellyfin"]) + "?tab=sync"
+        )
+
+        self.assertContains(response, "Existing Server")
+        self.assertNotContains(response, "No connections yet.")
+        self.assertTrue(
+            SyncBinding.objects.filter(
+                user=self.user,
+                client_kind=SyncClientKind.JELLYFIN.value,
+                instance_key="srv-existing",
+                profile_key="jf-existing",
+            ).exists()
+        )

@@ -3,12 +3,13 @@
 import logging
 from collections import defaultdict
 
-from app.models import Episode, Movie, Sources, Status
+from app.models import Episode, ItemProviderLink, MediaTypes, Movie, Sources, Status
 from integrations.imports.helpers import MediaImportError, decrypt_or_raise
 from integrations.jellyfin_client import (
     JellyfinAuthError,
     JellyfinClient,
     JellyfinClientError,
+    normalize_jellyfin_guid,
 )
 
 logger = logging.getLogger(__name__)
@@ -59,12 +60,66 @@ def format_jellyfin_push_message(push_counts: dict, warning_text: str = "") -> s
 
 def _provider_keys(provider_ids: dict) -> set[tuple[str, str]]:
     """Return (provider, value) pairs present on a Jellyfin item."""
+    lowered = {
+        str(key).casefold(): str(value).strip()
+        for key, value in (provider_ids or {}).items()
+        if value is not None and str(value).strip()
+    }
     keys = set()
     for provider in _PROVIDER_FIELD_ORDER:
-        value = provider_ids.get(provider)
+        value = lowered.get(provider.casefold())
         if value:
-            keys.add((provider, str(value)))
+            keys.add((provider, value))
     return keys
+
+
+_EXT_ID_KEY_TO_PROVIDER = (
+    ("tmdb_id", "Tmdb"),
+    ("imdb_id", "Imdb"),
+    ("tvdb_id", "Tvdb"),
+)
+
+
+def _linked_provider_keys(item, linked_by_item: dict[int, list[tuple[str, str]]]) -> list[tuple[str, str]]:
+    """Return all (Jellyfin provider, id) pairs known for one Floppy item."""
+    keys: list[tuple[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+
+    def add(provider: str | None, value) -> None:
+        if not provider or value is None:
+            return
+        text = str(value).strip()
+        if not text:
+            return
+        pair = (provider, text)
+        if pair not in seen:
+            seen.add(pair)
+            keys.append(pair)
+
+    add(_SOURCE_TO_JELLYFIN_PROVIDER.get(item.source), item.media_id)
+    ext_ids = getattr(item, "provider_external_ids", None) or {}
+    if isinstance(ext_ids, dict):
+        for ext_key, provider in _EXT_ID_KEY_TO_PROVIDER:
+            add(provider, ext_ids.get(ext_key))
+    for provider, provider_media_id in linked_by_item.get(item.id, ()):
+        add(provider, provider_media_id)
+    return keys
+
+
+def _load_item_provider_links(item_ids: set[int], media_type: str) -> dict[int, list[tuple[str, str]]]:
+    """Batch-load external provider IDs for a set of Floppy items."""
+    if not item_ids:
+        return {}
+    by_item: dict[int, list[tuple[str, str]]] = defaultdict(list)
+    for item_id, provider_slug, provider_media_id in ItemProviderLink.objects.filter(
+        item_id__in=item_ids,
+        provider_media_type=media_type,
+        provider__in=_SOURCE_TO_JELLYFIN_PROVIDER,
+    ).values_list("item_id", "provider", "provider_media_id"):
+        provider = _SOURCE_TO_JELLYFIN_PROVIDER.get(provider_slug)
+        if provider and provider_media_id:
+            by_item[item_id].append((provider, str(provider_media_id)))
+    return by_item
 
 
 class JellyfinPushSyncService:
@@ -147,7 +202,7 @@ class JellyfinPushSyncService:
                     for key in _provider_keys(provider_ids):
                         movie_index[key] = jf_item
                 elif item_type == "Series":
-                    series_id = jf_item.get("Id")
+                    series_id = normalize_jellyfin_guid(jf_item.get("Id"))
                     if series_id:
                         series_provider_keys[series_id] = _provider_keys(provider_ids)
                 elif item_type == "Episode":
@@ -162,7 +217,9 @@ class JellyfinPushSyncService:
             episode_number = jf_item.get("IndexNumber")
             if season_number is None or episode_number is None:
                 continue
-            series_keys = series_provider_keys.get(jf_item.get("SeriesId"))
+            series_keys = series_provider_keys.get(
+                normalize_jellyfin_guid(jf_item.get("SeriesId"))
+            )
             if not series_keys:
                 continue
             indexed_episode_count += 1
@@ -218,18 +275,25 @@ class JellyfinPushSyncService:
         )
 
     def _push_movies(self, client: JellyfinClient, movie_index: dict) -> None:
-        movies = Movie.objects.filter(user=self.user).select_related("item")
+        movies = list(Movie.objects.filter(user=self.user).select_related("item"))
+        linked_by_item = _load_item_provider_links(
+            {movie.item_id for movie in movies if movie.item_id},
+            MediaTypes.MOVIE.value,
+        )
         for movie in movies:
             item = movie.item
             provider = _SOURCE_TO_JELLYFIN_PROVIDER.get(item.source)
-            if not provider:
+            keys = _linked_provider_keys(item, linked_by_item)
+            if not provider and not keys:
                 self.counts["skipped_unsupported_source"] += 1
                 continue
 
-            keys = [(provider, item.media_id)]
             jf_item = self._lookup(movie_index, keys)
             if not jf_item:
-                self._record_no_match(item)
+                if provider:
+                    self._record_no_match(item)
+                else:
+                    self.counts["skipped_unsupported_source"] += 1
                 continue
 
             self._apply_state(
@@ -239,35 +303,58 @@ class JellyfinPushSyncService:
             )
 
     def _push_episodes(self, client: JellyfinClient, episode_index: dict) -> None:
-        episodes = Episode.objects.filter(
-            related_season__user=self.user,
-        ).select_related("item", "related_season__related_tv__item")
+        episodes = list(
+            Episode.objects.filter(
+                related_season__user=self.user,
+            ).select_related("item", "related_season__related_tv__item"),
+        )
 
         # One decision per episode, not per play: an open rewatch must not
         # unmark an episode an earlier finished play watched.
         by_item = {}
+        tv_item_ids: set[int] = set()
         for episode in episodes:
             first, watched = by_item.get(episode.item_id, (episode, False))
             by_item[episode.item_id] = (first, watched or Episode.is_watch(episode))
+            if episode.related_season.related_tv_id:
+                tv_item_ids.add(episode.related_season.related_tv.item_id)
+
+        linked_tv = _load_item_provider_links(tv_item_ids, MediaTypes.TV.value)
 
         for episode, watched in by_item.values():
             item = episode.item
             if not item:
                 continue
             provider = _SOURCE_TO_JELLYFIN_PROVIDER.get(item.source)
-            if not provider:
+            tv_item = (
+                episode.related_season.related_tv.item
+                if episode.related_season.related_tv_id
+                else None
+            )
+            series_pairs = _linked_provider_keys(tv_item, linked_tv) if tv_item else []
+            if provider:
+                primary_pair = (provider, str(item.media_id))
+                if primary_pair not in series_pairs:
+                    series_pairs.insert(0, primary_pair)
+            if not series_pairs:
                 self.counts["skipped_unsupported_source"] += 1
                 continue
             if item.season_number is None or item.episode_number is None:
                 continue
 
-            keys = [(provider, item.media_id, item.season_number, item.episode_number)]
+            keys = [
+                (p, pid, item.season_number, item.episode_number)
+                for p, pid in series_pairs
+            ]
             jf_item = self._lookup(episode_index, keys)
             if not jf_item:
-                self._record_no_match(
-                    item,
-                    title=episode.related_season.related_tv.item.title,
-                )
+                if provider:
+                    self._record_no_match(
+                        item,
+                        title=tv_item.title if tv_item else item.title,
+                    )
+                else:
+                    self.counts["skipped_unsupported_source"] += 1
                 continue
 
             self._apply_state(client, jf_item, watched=watched)

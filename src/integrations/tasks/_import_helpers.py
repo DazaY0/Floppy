@@ -104,6 +104,7 @@ LISTENBRAINZ_IMPORT_TIME_LIMIT = LISTENBRAINZ_IMPORT_SOFT_TIME_LIMIT + 5 * 60
 
 # ImportRun.source -> hard limit, for sources that outlive the global one.
 SOURCE_TIME_LIMITS = {
+    "jellyfin_playback_reporting": TAUTULLI_IMPORT_TIME_LIMIT,
     "listenbrainz": LISTENBRAINZ_IMPORT_TIME_LIMIT,
     "stremio": STREMIO_IMPORT_TIME_LIMIT,
     "wetrakr": WETRAKR_IMPORT_TIME_LIMIT,

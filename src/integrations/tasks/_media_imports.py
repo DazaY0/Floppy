@@ -998,7 +998,11 @@ def sync_plex_mark_watched(user_id):
         return f"Plex watched-mark sync failed: {exc}"
 
 
-@shared_task(name="Import from Jellyfin Playback Reporting")
+@shared_task(
+    name="Import from Jellyfin Playback Reporting",
+    soft_time_limit=TAUTULLI_IMPORT_SOFT_TIME_LIMIT,
+    time_limit=TAUTULLI_IMPORT_TIME_LIMIT,
+)
 def import_jellyfin_playback_reporting(file, user_id, mode="new", account_id=None):
     """Import a Jellyfin Playback Reporting TSV backup into one connection."""
     return _run_file_import(

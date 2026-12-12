@@ -1,6 +1,7 @@
 """Thin REST client for pushing watched state to a Jellyfin server."""
 
 import logging
+import re
 from http import HTTPStatus
 
 import requests
@@ -14,6 +15,12 @@ REQUEST_TIMEOUT = 15
 # A recursive 500-item library page is the slowest call a busy server answers,
 # so it gets a longer read timeout than the point lookups.
 LIBRARY_TIMEOUT = (10, 60)
+_SAFE_SQL_USER_ID_RE = re.compile(r"^[0-9a-zA-Z_-]+$")
+
+
+def normalize_jellyfin_guid(value: str | None) -> str:
+    """Normalize a Jellyfin GUID/ID so dashed and dashless forms compare equal."""
+    return str(value or "").replace("-", "").strip().lower()
 
 
 class JellyfinClientError(Exception):
@@ -114,7 +121,7 @@ class JellyfinClient:
                 params={
                     "Recursive": "true",
                     "IncludeItemTypes": "Movie,Episode,Series",
-                    "Fields": "ProviderIds",
+                    "Fields": "ProviderIds,DateCreated",
                     "StartIndex": start_index,
                     "Limit": LIBRARY_PAGE_SIZE,
                 },
@@ -129,7 +136,13 @@ class JellyfinClient:
             if not items or start_index >= total:
                 break
 
-    def find_item_by_provider_id(self, provider: str, provider_id: str):
+    def find_item_by_provider_id(
+        self,
+        provider: str,
+        provider_id: str,
+        *,
+        include_item_types: str = "Movie,Episode",
+    ):
         """Return the single item matching one provider id, or None.
 
         Returns None when the query matches nothing *or* more than one thing.
@@ -145,7 +158,7 @@ class JellyfinClient:
             f"/Users/{self.user_id}/Items",
             params={
                 "Recursive": "true",
-                "IncludeItemTypes": "Movie,Episode",
+                "IncludeItemTypes": include_item_types,
                 "Fields": "ProviderIds",
                 "AnyProviderIdEquals": f"{provider.lower()}.{provider_id}",
                 "Limit": 2,
@@ -156,6 +169,37 @@ class JellyfinClient:
         if len(items) != 1:
             return None
         return items[0]
+
+    def find_episode_in_series(
+        self,
+        series_id: str,
+        season_number: int,
+        episode_number: int,
+    ):
+        """Return the single episode matching season/episode numbers in a series."""
+        if not self.user_id:
+            msg = "Jellyfin user id is not set"
+            raise JellyfinClientError(msg)
+
+        payload = self._request(
+            "GET",
+            f"/Shows/{series_id}/Episodes",
+            params={
+                "userId": self.user_id,
+                "season": season_number,
+                "Fields": "ProviderIds",
+            },
+        ).json()
+
+        matches = [
+            item
+            for item in (payload.get("Items") or [])
+            if item.get("ParentIndexNumber") == season_number
+            and item.get("IndexNumber") == episode_number
+        ]
+        if len(matches) != 1:
+            return None
+        return matches[0]
 
     def get_series_id(self, item_id: str) -> str | None:
         """Return the series ID of one episode, or None when it has none."""
@@ -205,9 +249,12 @@ class JellyfinClient:
         Every route on this controller requires an admin ("RequiresElevation")
         API key, so a regular user's key returns False here just like a
         missing plugin does -- both mean "fall back to the core-API tier".
+        A rejected/revoked key (401) still propagates as JellyfinAuthError.
         """
         try:
             self._request("GET", "/user_usage_stats/type_filter_list")
+        except JellyfinAuthError:
+            raise
         except JellyfinClientError:
             return False
         return True
@@ -217,13 +264,25 @@ class JellyfinClient:
 
         Uses the plugin's ``submit_custom_query`` endpoint, the same table
         its own TSV export reads from, ordered by rowid for stable
-        pagination/cursoring.
+        pagination/cursoring. Filters to movies/episodes (and the connected
+        user when set) in SQL so multi-user or audio-heavy servers don't
+        exhaust the page budget or worker RAM on unrelated rows.
         """
-        # ints coerced above, not user-controlled strings
+        # ints coerced above; user_id strictly validated before SQL inclusion
+        where_clauses = [
+            f"rowid > {int(since_rowid)}",
+            "LOWER(ItemType) IN ('movie', 'episode')",
+        ]
+        if self.user_id and _SAFE_SQL_USER_ID_RE.fullmatch(self.user_id.strip()):
+            normalized_uid = normalize_jellyfin_guid(self.user_id)
+            where_clauses.append(
+                f"LOWER(REPLACE(UserId, '-', '')) = '{normalized_uid}'"
+            )
+        where_sql = " AND ".join(where_clauses)
         query = (
             "SELECT rowid, DateCreated, UserId, ItemId, ItemType, ItemName, "  # noqa: S608
             "PlaybackMethod, ClientName, DeviceName, PlayDuration "
-            f"FROM PlaybackActivity WHERE rowid > {int(since_rowid)} "
+            f"FROM PlaybackActivity WHERE {where_sql} "
             f"ORDER BY rowid ASC LIMIT {int(limit)}"
         )
         results = self._submit_custom_query(query)
@@ -241,6 +300,12 @@ class JellyfinClient:
         )
         rows = []
         for row in results:
+            if not isinstance(row, (list, tuple)) or len(row) != len(columns):
+                msg = (
+                    "Jellyfin Playback Reporting returned a malformed row "
+                    f"(expected {len(columns)} columns)."
+                )
+                raise JellyfinClientError(msg)
             entry = dict(zip(columns, row, strict=True))
             # The plugin returns every column as a string. The rowid cursor
             # needs ints, or it never advances and "999" sorts above "2000".
@@ -257,14 +322,27 @@ class JellyfinClient:
         results = self._submit_custom_query(
             "SELECT MAX(rowid) FROM PlaybackActivity",
         )
-        if not results or results[0][0] is None:
+        if not results or not results[0]:
             return 0
-        return int(results[0][0])
+        raw = results[0][0]
+        if raw is None or str(raw).strip() == "":
+            return 0
+        return int(raw)
 
     def _submit_custom_query(self, query: str) -> list[list]:
         response = self._request(
             "POST",
             "/user_usage_stats/submit_custom_query",
             json={"CustomQueryString": query, "ReplaceUserId": False},
+            timeout=LIBRARY_TIMEOUT,
         ).json()
-        return response.get("results") or []
+        if not isinstance(response, dict):
+            msg = "Jellyfin Playback Reporting returned an unexpected response."
+            raise JellyfinClientError(msg)
+        results = response.get("results") or []
+        columns = response.get("colums") or response.get("columns") or []
+        message = str(response.get("message") or "").strip()
+        if message and not results and not columns:
+            msg = f"Jellyfin Playback Reporting query failed: {message}"
+            raise JellyfinClientError(msg)
+        return results

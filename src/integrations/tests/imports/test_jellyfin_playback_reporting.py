@@ -702,3 +702,216 @@ class StartStampedDuplicateTests(TestCase):
         )
         self.assertEqual(counts[MediaTypes.EPISODE.value], 1)
         mock_season.assert_called_once()
+
+
+class JellyfinTransferCompletenessTests(TestCase):
+    """Cover GUID normalization, provider fallback, missing dates, and gap-fill."""
+
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(username="jf-complete")
+        self.account = JellyfinAccount.objects.create(
+            user=self.user,
+            base_url="https://jellyfin.example",
+            api_key="encrypted",
+            jellyfin_user_id="11223344556677889900aabbccddeeff",
+        )
+
+    @patch(
+        "integrations.imports.jellyfin_playback_reporting.decrypt_or_raise",
+        return_value="api-key",
+    )
+    @patch("integrations.jellyfin_client.JellyfinClient.iter_library_items")
+    def test_matches_dashed_guids_and_case_insensitive_provider_ids(
+        self,
+        mock_library,
+        _decrypt,
+    ):
+        item = Item.objects.create(
+            media_id="603",
+            source=Sources.TMDB.value,
+            media_type=MediaTypes.MOVIE.value,
+            title="The Matrix",
+            image="",
+        )
+        Movie.objects.create(
+            item=item,
+            user=self.user,
+            status=Status.IN_PROGRESS.value,
+            score=None,
+            notes="",
+        )
+        mock_library.return_value = [
+            {
+                "Id": "aaaabbbb-cccc-dddd-eeee-ffffffffffff",
+                "Type": "Movie",
+                "RunTimeTicks": 1_200_000_000,
+                "ProviderIds": {"tmdb": "603"},
+            },
+        ]
+        entries = [
+            {
+                "rowid": 10,
+                "date_created": "2024-05-01 12:00:00",
+                "user_id": "11223344-5566-7788-9900-AABBCCDDEEFF",
+                "item_id": "AAAABBBBCCCCDDDDEEEEFFFFFFFFFFFF",
+                "item_type": "Movie",
+                "item_name": "The Matrix",
+                "play_duration": "120",
+            },
+        ]
+
+        counts, warnings, max_rowid = JellyfinPlaybackReportingImporter(
+            self.user,
+            self.account,
+        ).import_activity_rows(entries)
+
+        self.assertEqual(counts[MediaTypes.MOVIE.value], 1)
+        self.assertEqual(warnings, "")
+        self.assertEqual(max_rowid, 10)
+
+    @patch(
+        "integrations.imports.jellyfin_playback_reporting.decrypt_or_raise",
+        return_value="api-key",
+    )
+    @patch(
+        "integrations.imports.jellyfin_playback_reporting.fork_services_episode.resolve_or_create_season"
+    )
+    @patch("integrations.jellyfin_client.JellyfinClient.iter_library_items")
+    def test_episode_falls_back_to_next_provider_id_when_first_fails(
+        self,
+        mock_library,
+        mock_resolve_season,
+        _decrypt,
+    ):
+        """A stale primary TMDB ID should fall back to TVDB/IMDb on the series."""
+        season = SimpleNamespace(
+            watch=lambda *args, **kwargs: SimpleNamespace(created=True),
+        )
+        mock_resolve_season.side_effect = [ValueError("TMDB 404"), season]
+        mock_library.return_value = [
+            {
+                "Id": "jf-series",
+                "Type": "Series",
+                "ProviderIds": {"Tmdb": "bad-id", "Tvdb": "79168", "Imdb": "tt0387764"},
+            },
+            {
+                "Id": "jf-ep",
+                "Type": "Episode",
+                "SeriesId": "jf-series",
+                "ParentIndexNumber": 1,
+                "IndexNumber": 1,
+                "UserData": {"Played": True, "LastPlayedDate": "2024-06-01T10:00:00Z"},
+            },
+        ]
+
+        counts, warnings = JellyfinPlaybackReportingImporter(
+            self.user,
+            self.account,
+        ).import_library_backfill()
+
+        self.assertEqual(counts[MediaTypes.EPISODE.value], 1)
+        self.assertEqual(warnings, "")
+        self.assertEqual(mock_resolve_season.call_count, 2)
+        self.assertEqual(mock_resolve_season.call_args_list[0].args[1:3], ("bad-id", "tmdb"))
+        self.assertEqual(mock_resolve_season.call_args_list[1].args[1:3], ("79168", "tvdb"))
+
+    @patch(
+        "integrations.imports.jellyfin_playback_reporting.decrypt_or_raise",
+        return_value="api-key",
+    )
+    @patch("integrations.jellyfin_client.JellyfinClient.iter_library_items")
+    def test_backfill_imports_played_item_missing_all_dates_and_skips_watched_in_gap_fill(
+        self,
+        mock_library,
+        _decrypt,
+    ):
+        watched_item = Item.objects.create(
+            media_id="100",
+            source=Sources.TMDB.value,
+            media_type=MediaTypes.MOVIE.value,
+            title="Already Watched",
+            image="",
+        )
+        Movie.objects.create(
+            item=watched_item,
+            user=self.user,
+            status=Status.COMPLETED.value,
+            score=None,
+            notes="",
+        )
+        missing_date_item = Item.objects.create(
+            media_id="200",
+            source=Sources.TMDB.value,
+            media_type=MediaTypes.MOVIE.value,
+            title="Manual Checkmark",
+            image="",
+        )
+        Movie.objects.create(
+            item=missing_date_item,
+            user=self.user,
+            status=Status.IN_PROGRESS.value,
+            score=None,
+            notes="",
+        )
+        mock_library.return_value = [
+            {
+                "Id": "jf-already",
+                "Type": "Movie",
+                "ProviderIds": {"Tmdb": "100"},
+                "UserData": {"Played": True},
+            },
+            {
+                "Id": "jf-manual",
+                "Type": "Movie",
+                "ProviderIds": {"Tmdb": "200"},
+                "UserData": {"Played": True},
+            },
+        ]
+
+        counts, warnings = JellyfinPlaybackReportingImporter(
+            self.user,
+            self.account,
+        ).import_library_backfill(only_unwatched=True)
+
+        self.assertEqual(counts[MediaTypes.MOVIE.value], 1)
+        self.assertEqual(warnings, "")
+        self.assertEqual(
+            Movie.objects.get(user=self.user, item=missing_date_item).status,
+            Status.COMPLETED.value,
+        )
+        self.assertEqual(
+            MoviePlay.objects.filter(movie__item=watched_item).count(),
+            0,
+        )
+
+    @patch(
+        "integrations.imports.jellyfin_playback_reporting.decrypt_or_raise",
+        return_value="api-key",
+    )
+    @patch(
+        "integrations.imports.jellyfin_playback_reporting.fork_services_movie.resolve_or_create_movie"
+    )
+    @patch("integrations.jellyfin_client.JellyfinClient.iter_library_items")
+    def test_soft_time_limit_is_not_swallowed_as_metadata_skip(
+        self,
+        mock_library,
+        mock_resolve_movie,
+        _decrypt,
+    ):
+        from celery.exceptions import SoftTimeLimitExceeded
+
+        mock_resolve_movie.side_effect = SoftTimeLimitExceeded()
+        mock_library.return_value = [
+            {
+                "Id": "jf-item",
+                "Type": "Movie",
+                "ProviderIds": {"Tmdb": "123"},
+                "UserData": {"Played": True, "LastPlayedDate": "2024-01-02T03:04:05Z"},
+            },
+        ]
+
+        with self.assertRaises(SoftTimeLimitExceeded):
+            JellyfinPlaybackReportingImporter(
+                self.user,
+                self.account,
+            ).import_library_backfill()

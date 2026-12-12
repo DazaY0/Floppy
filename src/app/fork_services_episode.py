@@ -7,11 +7,20 @@ from uuid import UUID
 
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 
 from app import cache_utils
 from app.db_retry import run_retryable_db_operation
-from app.models import Episode, Item, MediaTypes, Season, Status
-from app.providers import services
+from app.models import (
+    Episode,
+    Item,
+    ItemProviderLink,
+    MediaTypes,
+    Season,
+    Sources,
+    Status,
+)
+from app.providers import services, tmdb, tvdb
 from app.services import metadata_resolution
 
 logger = logging.getLogger(__name__)
@@ -160,6 +169,55 @@ def create_episode_watch(
     ).value
 
 
+def _resolve_tv_fallback_identity(user, media_id, source):
+    """Resolve an IMDb or unconfigured-TVDB series ID to an existing or TMDB show."""
+    ext_id = str(media_id).strip()
+    if not ext_id:
+        return media_id, source
+
+    linked_tv_ids = ItemProviderLink.objects.filter(
+        provider=source,
+        provider_media_id=ext_id,
+        provider_media_type=MediaTypes.TV.value,
+        item__media_type=MediaTypes.TV.value,
+        item__tv__user=user,
+    ).values("item_id")
+    direct_query = Q(id__in=linked_tv_ids)
+    if source == Sources.IMDB.value:
+        direct_query |= Q(provider_external_ids__imdb_id=ext_id)
+    elif source == Sources.TVDB.value:
+        direct_query |= Q(provider_external_ids__tvdb_id=ext_id)
+    tracked_tv_item = (
+        Item.objects.filter(
+            direct_query,
+            media_type=MediaTypes.TV.value,
+            tv__user=user,
+        )
+        .order_by("id")
+        .first()
+    )
+    if tracked_tv_item is not None:
+        return str(tracked_tv_item.media_id), tracked_tv_item.source
+
+    ext_source = {
+        Sources.IMDB.value: "imdb_id",
+        Sources.TVDB.value: "tvdb_id",
+    }.get(source)
+    if ext_source:
+        response = tmdb.find(ext_id, ext_source) or {}
+        tv_results = response.get("tv_results") or []
+        if tv_results and tv_results[0].get("id") is not None:
+            return str(tv_results[0]["id"]), Sources.TMDB.value
+
+    if source == Sources.IMDB.value:
+        services.raise_not_found_error(
+            source,
+            media_id,
+            media_type=MediaTypes.TV.value,
+        )
+    return media_id, source
+
+
 def resolve_or_create_season(
     user,
     media_id,
@@ -176,6 +234,7 @@ def resolve_or_create_season(
     missing seasons are created In Progress (or ``status``) with
     metadata-derived title/image.
     """
+    original_source, original_media_id = source, str(media_id)
     related_season = metadata_resolution.find_tracked_season(
         user,
         media_id,
@@ -183,6 +242,46 @@ def resolve_or_create_season(
         season_number,
         library_media_type=library_media_type or None,
     )
+    if related_season is None and (
+        source == Sources.IMDB.value
+        or (source == Sources.TVDB.value and not tvdb.enabled(user))
+    ):
+        resolved_id, resolved_source = _resolve_tv_fallback_identity(
+            user,
+            media_id,
+            source,
+        )
+        if (resolved_id, resolved_source) != (media_id, source):
+            media_id, source = resolved_id, resolved_source
+            related_season = metadata_resolution.find_tracked_season(
+                user,
+                media_id,
+                source,
+                season_number,
+                library_media_type=library_media_type or None,
+            )
+            if (
+                related_season is not None
+                and original_source in {Sources.IMDB.value, Sources.TVDB.value}
+                and source == Sources.TMDB.value
+                and related_season.related_tv is not None
+            ):
+                ext_key = (
+                    "imdb_id"
+                    if original_source == Sources.IMDB.value
+                    else "tvdb_id"
+                )
+                metadata_resolution.upsert_provider_links(
+                    related_season.related_tv.item,
+                    {
+                        "provider_external_ids": {
+                            "tmdb_id": str(media_id),
+                            ext_key: original_media_id,
+                        },
+                    },
+                    provider=source,
+                    provider_media_type=MediaTypes.TV.value,
+                )
     if related_season is None:
         tv_with_seasons_metadata = services.get_media_metadata(
             "tv_with_seasons",
@@ -224,6 +323,32 @@ def resolve_or_create_season(
             related_season.related_tv = related_season.get_tv()
         else:
             related_season.save()
+            if (
+                original_source in {Sources.IMDB.value, Sources.TVDB.value}
+                and source == Sources.TMDB.value
+                and related_season.related_tv is not None
+            ):
+                ext_key = (
+                    "imdb_id"
+                    if original_source == Sources.IMDB.value
+                    else "tvdb_id"
+                )
+                metadata_resolution.upsert_provider_links(
+                    related_season.related_tv.item,
+                    {
+                        **tv_with_seasons_metadata,
+                        "provider_external_ids": {
+                            **(
+                                tv_with_seasons_metadata.get("provider_external_ids")
+                                or {}
+                            ),
+                            "tmdb_id": str(media_id),
+                            ext_key: original_media_id,
+                        },
+                    },
+                    provider=source,
+                    provider_media_type=MediaTypes.TV.value,
+                )
 
         if not prepare_only:
             logger.info("%s did not exist, it was created successfully.", related_season)

@@ -273,6 +273,141 @@ class PullJellyfinHistoryTaskTests(TestCase):
 
         mock_max_rowid.assert_called_once()
         mock_fetch.assert_called_once_with(42, 2000)
+        self.account.refresh_from_db()
+        self.assertEqual(self.account.playback_reporting_last_rowid, 42)
+
+    @patch(
+        "integrations.imports.jellyfin_playback_reporting.decrypt_or_raise",
+        return_value="api-key",
+    )
+    @patch(
+        "integrations.tasks._jellyfin_pull.decrypt_or_raise",
+        return_value="api-key",
+    )
+    @patch("integrations.jellyfin_client.JellyfinClient.iter_library_items")
+    @patch("integrations.jellyfin_client.JellyfinClient.fetch_playback_activity")
+    @patch("integrations.jellyfin_client.JellyfinClient.probe_playback_reporting")
+    def test_prior_library_backfill_does_not_skip_playback_reporting_history(
+        self,
+        mock_probe,
+        mock_fetch,
+        mock_library,
+        mock_decrypt_task,
+        mock_decrypt_importer,
+    ):
+        """When Playback Reporting becomes available after a fallback backfill, pull from 0."""
+        from django.utils import timezone
+
+        self.account.playback_reporting_available = False
+        self.account.library_backfill_completed_at = timezone.now()
+        self.account.save(
+            update_fields=["playback_reporting_available", "library_backfill_completed_at"]
+        )
+        mock_probe.return_value = True
+        mock_fetch.return_value = []
+        mock_library.return_value = []
+
+        pull_jellyfin_history(self.user.id)
+
+        mock_fetch.assert_called_once_with(0, 2000)
+
+    @patch(
+        "integrations.tasks._jellyfin_pull.pull_jellyfin_history.apply_async",
+    )
+    @patch(
+        "integrations.imports.jellyfin_playback_reporting.decrypt_or_raise",
+        return_value="api-key",
+    )
+    @patch(
+        "integrations.tasks._jellyfin_pull.decrypt_or_raise",
+        return_value="api-key",
+    )
+    @patch("integrations.jellyfin_client.JellyfinClient.iter_library_items")
+    @patch("integrations.jellyfin_client.JellyfinClient.fetch_playback_activity")
+    @patch("integrations.jellyfin_client.JellyfinClient.probe_playback_reporting")
+    def test_soft_time_limit_checkpoints_and_queues_continuation(
+        self,
+        mock_probe,
+        mock_fetch,
+        mock_library,
+        mock_decrypt_task,
+        mock_decrypt_importer,
+        mock_continue,
+    ):
+        """Hitting the soft time limit keeps progress and resumes in background."""
+        from celery.exceptions import SoftTimeLimitExceeded
+
+        mock_probe.return_value = False
+        mock_library.side_effect = SoftTimeLimitExceeded()
+
+        message = pull_jellyfin_history(self.user.id)
+
+        self.assertIn("continuing", message.lower())
+        self.account.refresh_from_db()
+        self.assertIsNone(self.account.library_backfill_completed_at)
+        self.assertFalse(self.account.connection_broken)
+        mock_continue.assert_called_once_with(
+            kwargs={"user_id": self.user.id, "account_id": self.account.id},
+            countdown=5,
+        )
+
+    @patch(
+        "integrations.imports.jellyfin_playback_reporting.decrypt_or_raise",
+        return_value="api-key",
+    )
+    @patch(
+        "integrations.tasks._jellyfin_pull.decrypt_or_raise",
+        return_value="api-key",
+    )
+    @patch("integrations.jellyfin_client.JellyfinClient.iter_library_items")
+    @patch("integrations.jellyfin_client.JellyfinClient.fetch_playback_activity")
+    @patch("integrations.jellyfin_client.JellyfinClient.probe_playback_reporting")
+    def test_playback_reporting_gap_fills_manually_watched_items(
+        self,
+        mock_probe,
+        mock_fetch,
+        mock_library,
+        mock_decrypt_task,
+        mock_decrypt_importer,
+    ):
+        """Items marked Played in Jellyfin without an >=80% plugin row still import."""
+        from app.models import Item, MediaTypes, Movie, Status
+
+        item = Item.objects.create(
+            media_id="555",
+            source="tmdb",
+            media_type=MediaTypes.MOVIE.value,
+            title="Manual Watch",
+            image="",
+        )
+        Movie.objects.create(
+            item=item,
+            user=self.user,
+            status=Status.IN_PROGRESS.value,
+            score=None,
+            notes="",
+        )
+        mock_probe.return_value = True
+        mock_fetch.return_value = []
+        mock_library.return_value = [
+            {
+                "Id": "jf-manual-555",
+                "Type": "Movie",
+                "ProviderIds": {"Tmdb": "555"},
+                "UserData": {"Played": True, "LastPlayedDate": "2024-03-04T05:06:07Z"},
+            },
+        ]
+
+        message = pull_jellyfin_history(self.user.id)
+
+        self.assertIn("imported 1 new play", message)
+        self.account.refresh_from_db()
+        self.assertTrue(self.account.playback_reporting_available)
+        self.assertIsNotNone(self.account.library_backfill_completed_at)
+        self.assertEqual(
+            Movie.objects.get(user=self.user, item=item).status,
+            Status.COMPLETED.value,
+        )
 
     @patch(
         "integrations.imports.jellyfin_playback_reporting.decrypt_or_raise",

@@ -318,6 +318,85 @@ class JellyfinPushSyncServiceTests(TestCase):
         mock_mark_played.assert_called_once_with("jf-ep-tvdb-1")
         self.assertEqual(counts.get("marked_played"), 1)
 
+    @patch("integrations.jellyfin_sync.JellyfinClient.mark_played")
+    @patch("integrations.jellyfin_sync.JellyfinClient.iter_library_items")
+    def test_pushes_movie_and_episode_via_linked_provider_ids(
+        self,
+        mock_items,
+        mock_mark_played,
+    ):
+        """Cross-provider links match TMDB items against IMDb/TVDB-only Jellyfin items."""
+        from app.models import ItemProviderLink
+
+        ItemProviderLink.objects.create(
+            item=self.item,
+            provider=Sources.IMDB.value,
+            provider_media_id="tt0133093",
+            provider_media_type=MediaTypes.MOVIE.value,
+        )
+        tv_item = Item.objects.create(
+            media_id="1668",
+            source=Sources.TMDB.value,
+            media_type=MediaTypes.TV.value,
+            title="Friends",
+        )
+        ItemProviderLink.objects.create(
+            item=tv_item,
+            provider=Sources.TVDB.value,
+            provider_media_id="79168",
+            provider_media_type=MediaTypes.TV.value,
+        )
+        tv = TV.objects.create(user=self.user, item=tv_item, status=Status.IN_PROGRESS.value)
+        season = Season.objects.create(
+            user=self.user,
+            related_tv=tv,
+            status=Status.IN_PROGRESS.value,
+            item=Item.objects.create(
+                media_id="1668",
+                source=Sources.TMDB.value,
+                media_type=MediaTypes.SEASON.value,
+                season_number=1,
+                title="Friends Season 1",
+            ),
+        )
+        ep_item = Item.objects.create(
+            media_id="1668",
+            source=Sources.TMDB.value,
+            media_type=MediaTypes.EPISODE.value,
+            season_number=1,
+            episode_number=1,
+            title="Pilot",
+        )
+        Episode.objects.create(
+            item=ep_item,
+            related_season=season,
+            end_date=timezone.now(),
+        )
+        mock_items.return_value = iter(
+            [
+                {
+                    "Id": "jf-movie-imdb",
+                    "Type": "Movie",
+                    "ProviderIds": {"imdb": "tt0133093"},
+                    "UserData": {"Played": False},
+                },
+                {
+                    "Id": "AABB-CCDD",
+                    "Type": "Series",
+                    "ProviderIds": {"tvdb": "79168"},
+                },
+                _jellyfin_episode("jf-ep-tvdb", "aabbccdd", 1, 1, played=False),
+            ],
+        )
+
+        counts, _ = JellyfinPushSyncService(self.user, self.account).sync()
+
+        self.assertEqual(counts.get("marked_played"), 2)
+        self.assertEqual(
+            {call.args[0] for call in mock_mark_played.call_args_list},
+            {"jf-movie-imdb", "jf-ep-tvdb"},
+        )
+
     @patch("integrations.jellyfin_sync.JellyfinClient.iter_library_items")
     def test_episode_with_unknown_series_is_skipped(self, mock_items):
         """Episodes whose SeriesId has no Series entry should skip, not crash."""

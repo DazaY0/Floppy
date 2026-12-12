@@ -114,7 +114,10 @@ def _capability_rows(approved, supported):
 
 def binding_rows(user):
     """Return the synchronization view model for one user's connections."""
+    from integrations.state.adapters.jellyfin import ensure_jellyfin_bindings
     from integrations.state.outbound import get_adapter
+
+    ensure_jellyfin_bindings(user)
 
     rows = []
     for binding in (

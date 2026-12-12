@@ -2339,7 +2339,14 @@ def jellyfin_connect(request):
             },
         )
 
+    previous_server_id = existing_account.server_id if existing_account is not None else None
+    previous_user_id = (
+        existing_account.jellyfin_user_id if existing_account is not None else None
+    )
+
     def _connect():
+        from integrations.state.adapters.jellyfin import ensure_jellyfin_binding
+
         if existing_account is None:
             account = JellyfinAccount.objects.create(user=request.user, **values)
         else:
@@ -2349,6 +2356,12 @@ def jellyfin_connect(request):
             account.save(update_fields=[*values, "updated_at"])
         if account.pull_history_enabled:
             _ensure_jellyfin_pull_schedule(request.user, account)
+        ensure_jellyfin_binding(
+            request.user,
+            account,
+            previous_server_id=previous_server_id,
+            previous_user_id=previous_user_id,
+        )
         return account
 
     account = _run_with_lock_retry("connect Jellyfin", _connect)
@@ -2383,11 +2396,13 @@ def jellyfin_disconnect(request):
         return redirect(redirect_target)
 
     def _disconnect():
+        from integrations.state.adapters.jellyfin import remove_jellyfin_binding
         from integrations.webhooks.jellyfin import release_connection_sources
 
         _disable_jellyfin_push_schedule(request.user, account)
         _disable_jellyfin_pull_schedule(request.user, account)
         release_connection_sources(request.user, account)
+        remove_jellyfin_binding(request.user, account)
         account.delete()
 
     _run_with_lock_retry("disconnect Jellyfin", _disconnect)
@@ -2432,6 +2447,10 @@ def jellyfin_settings(request):
         _ensure_jellyfin_pull_schedule(request.user, account)
     else:
         _disable_jellyfin_pull_schedule(request.user, account)
+
+    from integrations.state.adapters.jellyfin import ensure_jellyfin_binding
+
+    ensure_jellyfin_binding(request.user, account)
 
     messages.success(request, "Jellyfin sync settings updated.")
     return redirect(redirect_target)
@@ -4691,18 +4710,24 @@ def sync_direction_settings(request):
     """
     from integrations.state import identity, settings_view
 
+    redirect_target = app_helpers.safe_return_url(
+        request,
+        request.POST.get("next") or request.META.get("HTTP_REFERER"),
+        reverse("integrations"),
+    )
+
     binding = SyncBinding.objects.filter(
         pk=request.POST.get("binding_id"),
         user=request.user,
     ).first()
     if binding is None:
         messages.error(request, "That connection no longer exists.")
-        return redirect("integrations")
+        return redirect(redirect_target)
 
     direction = request.POST.get("direction", settings_view.DIRECTION_OFF)
     if direction not in settings_view.DIRECTION_LABELS:
         messages.error(request, "Unknown synchronization direction.")
-        return redirect("integrations")
+        return redirect(redirect_target)
 
     if direction == settings_view.DIRECTION_OFF:
         identity.deactivate_binding(binding)
@@ -4710,7 +4735,7 @@ def sync_direction_settings(request):
             request,
             f"Turned off watched-state sync for {binding.get_client_kind_display()}.",
         )
-        return redirect("integrations")
+        return redirect(redirect_target)
 
     adapter = outbound.get_adapter(binding)
     supported = set(adapter.CAPABILITIES) if adapter is not None else set()
@@ -4724,7 +4749,7 @@ def sync_direction_settings(request):
                 "Its adapter reports no matching capability."
             ),
         )
-        return redirect("integrations")
+        return redirect(redirect_target)
 
     identity.activate_binding(
         binding,
@@ -4750,19 +4775,24 @@ def sync_direction_settings(request):
             request,
             f"Updated watched-state sync for {binding.get_client_kind_display()}.",
         )
-    return redirect("integrations")
+    return redirect(redirect_target)
 
 
 @require_POST
 def sync_kill_switch(request):
     """Stop or resume one connection without discarding its approvals."""
+    redirect_target = app_helpers.safe_return_url(
+        request,
+        request.POST.get("next") or request.META.get("HTTP_REFERER"),
+        reverse("integrations"),
+    )
     binding = SyncBinding.objects.filter(
         pk=request.POST.get("binding_id"),
         user=request.user,
     ).first()
     if binding is None:
         messages.error(request, "That connection no longer exists.")
-        return redirect("integrations")
+        return redirect(redirect_target)
 
     binding.kill_switch = request.POST.get("kill_switch") == "on"
     binding.save(update_fields=["kill_switch", "updated_at"])
@@ -4774,7 +4804,7 @@ def sync_kill_switch(request):
         )
     else:
         messages.success(request, f"Resumed {binding.get_client_kind_display()}.")
-    return redirect("integrations")
+    return redirect(redirect_target)
 
 
 @require_POST
@@ -4782,6 +4812,11 @@ def sync_resolve_conflict(request):
     """Settle one held disagreement with the state the user chose."""
     from integrations.state.apply import resolve_conflict
 
+    redirect_target = app_helpers.safe_return_url(
+        request,
+        request.POST.get("next") or request.META.get("HTTP_REFERER"),
+        reverse("integrations"),
+    )
     conflict = StateConflict.objects.filter(
         pk=request.POST.get("conflict_id"),
         user=request.user,
@@ -4789,7 +4824,7 @@ def sync_resolve_conflict(request):
     ).first()
     if conflict is None:
         messages.error(request, "That conflict is no longer open.")
-        return redirect("integrations")
+        return redirect(redirect_target)
 
     watched = request.POST.get("watched") == "true"
     resolve_conflict(conflict, watched=watched)
@@ -4798,7 +4833,7 @@ def sync_resolve_conflict(request):
         f"Resolved. {conflict.item} is now marked "
         f"{'watched' if watched else 'unwatched'}.",
     )
-    return redirect("integrations")
+    return redirect(redirect_target)
 
 
 def _match_source_for_user(request, item_id):

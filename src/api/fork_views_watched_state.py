@@ -334,7 +334,10 @@ class SyncConnectionsView(drf_views.APIView):
 
     def get(self, request):
         """Return connections, their directions, and unavailable capabilities."""
+        from integrations.state.adapters.jellyfin import ensure_jellyfin_bindings
         from integrations.state.outbound import get_adapter
+
+        ensure_jellyfin_bindings(request.user)
 
         _, newest_watched = retained_change_range(request.user)
         _, newest_progress = retained_progress_range(request.user)

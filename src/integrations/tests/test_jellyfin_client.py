@@ -281,6 +281,89 @@ class JellyfinClientTests(SimpleTestCase):
 
         self.assertEqual(self.client.fetch_max_playback_activity_rowid(), 0)
 
+    @patch("integrations.jellyfin_client.send_to_self_hosted_pinned")
+    def test_fetch_max_playback_activity_rowid_handles_empty_string(self, mock_request):
+        """Playback Reporting returns string columns; empty string means 0."""
+        mock_request.return_value = MagicMock(
+            status_code=200,
+            json=lambda: {"results": [[""]]},
+        )
+
+        self.assertEqual(self.client.fetch_max_playback_activity_rowid(), 0)
+
+    @patch("integrations.jellyfin_client.send_to_self_hosted_pinned")
+    def test_probe_playback_reporting_propagates_auth_error(self, mock_request):
+        """A 401 on the probe must raise JellyfinAuthError, not look like missing plugin."""
+        mock_request.return_value = MagicMock(status_code=401, text="Unauthorized")
+
+        with self.assertRaises(JellyfinAuthError):
+            self.client.probe_playback_reporting()
+
+    @patch("integrations.jellyfin_client.send_to_self_hosted_pinned")
+    def test_submit_custom_query_raises_on_error_message_and_uses_library_timeout(
+        self,
+        mock_request,
+    ):
+        """A 200 response with a plugin error message and no columns/rows is an error."""
+        mock_request.return_value = MagicMock(
+            status_code=200,
+            json=lambda: {"colums": [], "results": [], "message": "SQLite Error 1: no such table"},
+        )
+
+        with self.assertRaisesRegex(JellyfinClientError, "SQLite Error 1"):
+            self.client.fetch_playback_activity(0, 100)
+        self.assertEqual(mock_request.call_args.kwargs["timeout"], LIBRARY_TIMEOUT)
+
+    @patch("integrations.jellyfin_client.send_to_self_hosted_pinned")
+    def test_fetch_playback_activity_filters_by_user_and_type(self, mock_request):
+        """SQL query filters by normalized UserId and Movie/Episode types."""
+        client = JellyfinClient(
+            "https://jellyfin.local:8096",
+            "api-key",
+            "AABB-1122-3344",
+        )
+        mock_request.return_value = MagicMock(
+            status_code=200,
+            json=lambda: {"colums": ["rowid"], "results": [], "message": ""},
+        )
+
+        client.fetch_playback_activity(10, 500)
+        query = mock_request.call_args.kwargs["json"]["CustomQueryString"]
+        self.assertIn("rowid > 10", query)
+        self.assertIn("LOWER(ItemType) IN ('movie', 'episode')", query)
+        self.assertIn("LOWER(REPLACE(UserId, '-', '')) = 'aabb11223344'", query)
+
+    @patch("integrations.jellyfin_client.send_to_self_hosted_pinned")
+    def test_find_episode_in_series_requires_unique_match(self, mock_request):
+        """Episode lookup via /Shows/{id}/Episodes resolves a single match only."""
+        mock_request.return_value = MagicMock(
+            status_code=200,
+            json=lambda: {
+                "Items": [
+                    {"Id": "ep-1", "ParentIndexNumber": 1, "IndexNumber": 1},
+                    {"Id": "ep-2", "ParentIndexNumber": 1, "IndexNumber": 2},
+                ],
+            },
+        )
+
+        found = self.client.find_episode_in_series("series-1", 1, 2)
+        self.assertEqual(found["Id"], "ep-2")
+        self.assertTrue(
+            mock_request.call_args.args[1].endswith("/Shows/series-1/Episodes"),
+        )
+        self.assertEqual(mock_request.call_args.kwargs["params"]["season"], 1)
+
+        mock_request.return_value = MagicMock(
+            status_code=200,
+            json=lambda: {
+                "Items": [
+                    {"Id": "ep-a", "ParentIndexNumber": 1, "IndexNumber": 2},
+                    {"Id": "ep-b", "ParentIndexNumber": 1, "IndexNumber": 2},
+                ],
+            },
+        )
+        self.assertIsNone(self.client.find_episode_in_series("series-1", 1, 2))
+
 
 class JellyfinSeriesIdTests(SimpleTestCase):
     """Cover the episode-to-series lookup (#2108)."""

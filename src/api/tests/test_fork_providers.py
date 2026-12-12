@@ -389,6 +389,37 @@ class ConnectionsTests(FloppyApiTestCase):
         self.assertEqual(data["sync"], [])
         self.assertEqual(data["conflicts"], [])
 
+    def test_jellyfin_account_appears_in_connections_and_supports_direction_update(self):
+        JellyfinAccount.objects.create(
+            user=self.user1,
+            name="WG Jellyfin",
+            base_url="https://jellyfin.local:8096",
+            api_key="encrypted",
+            jellyfin_user_id="jf-user-1",
+            server_id="srv-1",
+        )
+        data = self.call_api("get", "api_connections", headers=self.auth_headers).json()
+        self.assertEqual(len(data["sync"]), 1)
+        row = data["sync"][0]
+        self.assertEqual(row["client_kind"], "jellyfin")
+        self.assertEqual(row["label"], "WG Jellyfin")
+
+        sync_resp = self.client.get("/api/v1/sync/connections/", **self.auth_headers)
+        self.assertEqual(sync_resp.status_code, HTTP.OK)
+        self.assertEqual(len(sync_resp.data["results"]), 1)
+        self.assertEqual(sync_resp.data["results"][0]["client_kind"], "jellyfin")
+
+        update = self.call_api(
+            "post",
+            "api_connection_direction",
+            headers=self.auth_headers,
+            args=(row["id"],),
+            payload={"direction": "both"},
+        )
+        self.assertEqual(update.status_code, HTTP.OK)
+        refreshed = self.call_api("get", "api_connections", headers=self.auth_headers).json()
+        self.assertEqual(refreshed["sync"][0]["direction"], "both")
+
     def test_connection_dates_use_the_web_user_format_and_keep_all_capabilities(self):
         from users.templatetags.user_tags import user_datetime_format
 
