@@ -3,7 +3,6 @@
 import logging
 from collections import defaultdict
 from datetime import datetime, timedelta
-from types import SimpleNamespace
 
 from django.apps import apps
 from django.contrib.auth import get_user_model
