@@ -28,3 +28,17 @@ class PSNTaskRegistrationTests(SimpleTestCase):
         self.assertEqual(tasks.import_psn_recurring.name, "Import from PSN (Recurring)")
         self.assertIn("Import from PSN", app.tasks)
         self.assertIn("Import from PSN (Recurring)", app.tasks)
+
+
+class NintendoTaskRegistrationTests(SimpleTestCase):
+    """Tests for Nintendo Switch Celery task registration."""
+
+    def test_nintendo_task_pair_registers_by_name(self):
+        """Workers and beat schedules address Nintendo tasks by these names."""
+        self.assertEqual(tasks.import_nintendo.name, "Import from Nintendo Switch")
+        self.assertEqual(
+            tasks.import_nintendo_recurring.name,
+            "Import from Nintendo Switch (Recurring)",
+        )
+        self.assertIn("Import from Nintendo Switch", app.tasks)
+        self.assertIn("Import from Nintendo Switch (Recurring)", app.tasks)

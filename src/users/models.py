@@ -2095,6 +2095,10 @@ class User(AbstractUser):
             "steam": ["Import from Steam"],
             "xbox": ["Import from Xbox", "Import from Xbox (Recurring)"],
             "psn": ["Import from PSN", "Import from PSN (Recurring)"],
+            "nintendo": [
+                "Import from Nintendo Switch",
+                "Import from Nintendo Switch (Recurring)",
+            ],
             "imdb": ["Import from IMDB"],
             "goodreads": [
                 "Import from Goodreads",
@@ -2170,6 +2174,7 @@ class User(AbstractUser):
             "xbox": ["Import from Xbox (Recurring)"],
             "wetrakr": ["Import from WeTrakr (Recurring)"],
             "psn": ["Import from PSN (Recurring)"],
+            "nintendo": ["Import from Nintendo Switch (Recurring)"],
             "stremio": ["Import from Stremio (Recurring)"],
             "lastfm": ["Poll Last.fm for all users"],
             "koito": ["Poll Koito for user"],

@@ -239,7 +239,7 @@
       <div data-import-preferences-root data-props-id="import-preferences-props">
     {% endif %}
     {# Import settings #}
-    {% if provider_tab == 'import' and import_slug in 'radarr,sonarr,mylar,kapowarr,stremio,audiobookshelf,kavita,komga,bookorbit,storyteller,pocketcasts,gpodder,lastfm,koito,psn,tautulli' or provider_tab == 'import' and import_slug == 'youtube' and youtube_account %}
+    {% if provider_tab == 'import' and import_slug in 'radarr,sonarr,mylar,kapowarr,stremio,audiobookshelf,kavita,komga,bookorbit,storyteller,pocketcasts,gpodder,lastfm,koito,psn,nintendo,tautulli' or provider_tab == 'import' and import_slug == 'youtube' and youtube_account %}
     {% translate "Import preferences" as preferences_title %}
     {% translate "Read only" as access_label %}
     {% settings_card title=preferences_title tone="warning" badge=access_label %}
@@ -252,7 +252,7 @@
         {% elif import_slug == 'lastfm' %}{% blocktranslate with minutes=lastfm_poll_interval %}Every {{ minutes }} minutes{% endblocktranslate %}
         {% elif import_slug == 'koito' or import_slug == 'youtube' %}{% translate "Every 15 minutes" %}
         {% elif import_slug == 'tautulli' %}{% translate "Every hour" %}
-        {% elif import_slug == 'psn' %}{% translate "Every 3 hours" %}
+        {% elif import_slug == 'psn' or import_slug == 'nintendo' %}{% translate "Every 3 hours" %}
         {% else %}{% translate "Every 2 hours" %}{% endif %}</option></select></div>
       <p class="text-sm text-[var(--color-text-muted)]">{% if import_slug == 'pocketcasts' %}{% translate "Pocket Casts uses a fixed schedule to estimate podcast completion time and imports new items automatically." %}{% elif import_slug == 'kavita' or import_slug == 'komga' or import_slug == 'bookorbit' %}{% translate "The interval is chosen in Connection. This integration manages its own reading progress sync." %}{% else %}{% translate "This integration manages its own schedule and import behavior." %}{% endif %}</p>
     {% endsettings_card %}
@@ -356,7 +356,7 @@
       <p x-cloak x-show="standardImportsDisabled()" class="text-sm text-[var(--color-text-muted)]">{% translate "This import mode is not supported by this provider." %}</p>
     {% endif %}
     {% if provider_tab != 'import' and not provider_slug %}<button type="button" @click="openModal('{{ import_slug }}')" class="px-4 py-2 rounded-md bg-indigo-600 text-white cursor-pointer">{% if provider_tab == 'connection' %}{% translate "Open connection setup" %}{% else %}{% translate "Open import options" %}{% endif %}</button>{% endif %}
-    {% if provider_tab == 'import' and not provider.state.account_saved and import_slug in 'radarr,sonarr,mylar,kapowarr,stremio,kavita,komga,bookorbit,storyteller,pocketcasts,gpodder,lastfm,koito,psn,tautulli' %}
+    {% if provider_tab == 'import' and not provider.state.account_saved and import_slug in 'radarr,sonarr,mylar,kapowarr,stremio,kavita,komga,bookorbit,storyteller,pocketcasts,gpodder,lastfm,koito,psn,nintendo,tautulli' %}
       <div class="rounded-lg border border-[var(--color-surface-border)] bg-[var(--color-surface-strong)] p-4 text-sm text-[var(--color-text-muted)]">
         {% translate "Connect this provider before starting an import." %}
         <a href="{% url 'provider_detail' provider_slug %}?tab=connection" class="text-[var(--color-link)] hover:underline">{% translate "Open Connection" %}</a>
@@ -3150,6 +3150,106 @@
           {% endif %}
         </div>
 {% if provider_tab != 'import' %}</div></div>{% endif %}
+
+    {% endif %}
+    {% if import_slug == 'nintendo' %}
+        {# Nintendo Switch #}
+        {% if provider_tab != 'import' and provider_tab != 'connection' %}
+<div x-show="activeModal === 'nintendo'"
+             x-cloak
+             @keydown.escape.window="closeModal()"
+             x-transition.opacity.duration.150ms
+             class="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4"
+             @mousedown.self="closeModal()">
+          <div class="modal-max-height overflow-y-auto w-full"
+               style="width: min(96vw, 32rem);">
+            <button type="button"
+                    @click="closeModal()"
+                    class="block w-fit ml-auto mb-2 text-[var(--color-text-muted)] hover:text-[var(--color-text)] cursor-pointer p-1 rounded-md hover:bg-gray-700/70 bg-[var(--color-surface)]">
+              {% include "app/icons/x.svg" with classes="w-4 h-4" %}
+            </button>
+{% endif %}
+        <div class="{% if provider_tab != 'import' %}bg-[var(--color-surface-strong)] p-4 rounded-lg {% endif %}space-y-3">
+          <div class="flex items-center justify-between">
+            {% if provider_tab != 'import' %}<div class="flex items-center">{% source_display "nintendo" %}</div>{% endif %}
+            {% if nintendo_account and nintendo_account.is_connected %}
+              <span class="px-2 py-1 text-xs rounded bg-emerald-500/10 text-[var(--color-success-text)] border border-emerald-500/30">{% translate "Connected" %}</span>
+            {% else %}
+              <span class="px-2 py-1 text-xs rounded bg-gray-500/20 text-[var(--color-text-secondary)] border border-gray-600/50">{% translate "Disconnected" %}</span>
+            {% endif %}
+          </div>
+          {% if nintendo_account %}
+            <p class="text-sm text-[var(--color-text-muted)]">{% translate "Sync played Switch and Switch 2 games and hours played from your Nintendo Account." %}</p>
+            {% if nintendo_account.nickname %}
+              <div class="text-sm text-[var(--color-text-muted)]">{% blocktranslate with value1=nintendo_account.nickname %}Account: {{ value1 }}{% endblocktranslate %}</div>
+            {% endif %}
+            {% if nintendo_account.last_sync_at %}
+              <div class="text-sm text-[var(--color-text-muted)]">{% blocktranslate with value1=nintendo_account.last_sync_at|user_datetime_format:user %}Last sync: {{ value1 }}{% endblocktranslate %}</div>
+            {% endif %}
+            {% if nintendo_account.last_error_message %}
+              <div class="text-xs text-amber-200 bg-amber-500/10 border border-amber-400/30 rounded p-2">
+                <strong>{% translate "Error:" %}</strong> {{ nintendo_account.last_error_message }}
+              </div>
+            {% endif %}
+            {% if provider_tab == 'connection' %}
+            <form method="post" action="{% url 'nintendo_disconnect' %}">
+              {% csrf_token %}
+              {% if provider_navigation %}<input type="hidden" name="next" value="{{ request.GET.next|default:request.get_full_path }}">{% endif %}
+              <button type="submit" class="px-4 py-2 text-sm rounded-md bg-slate-500/10 text-slate-200 border border-slate-400/30 hover:bg-slate-500/20 transition-colors cursor-pointer">{% translate "Disconnect" %}</button>
+            </form>
+            {% endif %}
+            {% if provider_tab != 'connection' %}
+<form id="nintendo-sync-form"
+                  method="post"
+                  action="{% url 'import_nintendo' %}"
+                  class="space-y-3">
+              {% csrf_token %}
+              {% if provider_navigation %}<input type="hidden" name="next" value="{{ request.GET.next|default:request.get_full_path }}">{% endif %}
+              {% include "users/components/game_sync_fields.html" with field_id="nintendo-existing-playtime-sync" sync_hours=nintendo_sync_hours new_only=nintendo_account.import_existing_playtime|yesno:",true" %}
+              <div class="flex gap-2">
+                {% button _("Sync Now") submit=True %}
+                <button type="submit"
+                        formaction="{% url 'nintendo_disconnect' %}"
+                        class="px-4 py-2 text-sm rounded-md bg-slate-500/10 text-slate-200 border border-slate-400/30 hover:bg-slate-500/20 transition-colors cursor-pointer">
+                  {% translate "Disconnect" %}
+                </button>
+              </div>
+            </form>
+{% endif %}
+          {% endif %}
+          {% if not nintendo_account or provider_tab == 'connection' and not nintendo_account.is_connected %}
+            <p class="text-sm text-[var(--color-text-muted)]">
+              {% translate "Nintendo has no public playtime API, so Floppy connects via the Nintendo Store app OAuth flow (no Parental Controls required):" %}
+            </p>
+            <ol class="list-decimal list-inside space-y-1 text-sm text-[var(--color-text-muted)]">
+              <li>
+                <a href="{% url 'nintendo_auth_start' %}"
+                   target="_blank"
+                   rel="noopener"
+                   class="text-indigo-300 hover:text-indigo-200 underline">{% translate "Open Nintendo Login" %}</a>
+                {% translate "in a new tab and sign in." %}
+              </li>
+              <li>{% translate "Right-click the red 'Select this person' button and choose Copy Link Address." %}</li>
+              <li>{% translate "Paste that link below and connect." %}</li>
+            </ol>
+            <form method="post"
+                  action="{% url 'nintendo_connect' %}"
+                  class="space-y-3">
+              {% csrf_token %}
+              {% if provider_navigation %}<input type="hidden" name="next" value="{{ request.GET.next|default:request.get_full_path }}">{% endif %}
+              {% include "users/components/game_sync_fields.html" with field_id="nintendo-existing-playtime-connect" sync_hours=nintendo_sync_hours %}
+              <input name="callback_url"
+                     placeholder="{% translate "npf5c38e31cd085304b://auth#session_token_code=..." %}"
+                     class="w-full py-2 px-3 bg-[var(--color-surface)] rounded-md text-[var(--color-text)] text-sm border border-gray-600 focus:border-indigo-500 focus:outline-none focus:ring focus:ring-indigo-200 focus:ring-opacity-50"
+                     type="password">
+              {% button _("Connect Nintendo Switch") "primary" "sm" "full" submit=True %}
+            </form>
+            <p class="text-xs text-[var(--color-text-muted)]">
+              {% translate "Floppy exchanges the copied link for a session token encrypted in your database and syncs Switch & Switch 2 play history automatically." %}
+            </p>
+          {% endif %}
+        </div>
+{% if provider_tab != 'import' and provider_tab != 'connection' %}</div></div>{% endif %}
 
     {% endif %}
     {% if import_slug == 'imdb' %}

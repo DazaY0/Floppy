@@ -80,6 +80,10 @@ Django apps live under `src/`. Paths below are repository-relative.
   (plays, backfill and back-off) and `src/integrations/youtube_views.py`
   (connect). It writes the same `VideoPlay` rows as the plays API and Takeout,
   flagged `from_history_sync`. See `docs/integrations/youtube-history.md`.
+- **Nintendo Switch sync.** `src/integrations/nintendo_api.py` (Nintendo Store
+  `com.nintendo.znej` OAuth2 PKCE + `play_histories` client) and
+  `src/integrations/imports/nintendo.py` (Switch/Switch 2 playtime snapshots,
+  IGDB matching and unmatched-title review queue).
 - **YouTube game watch time.** `src/app/services/youtube_game.py` reads and
   backfills the tag and published runtime from the watch page.
   `src/app/services/youtube_game_watch.py` matches that tag to a game and

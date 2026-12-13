@@ -187,6 +187,10 @@ SOURCES_CONFIG = {
         "name": "PlayStation",
         "logo": static("img/playstation-logo.svg"),
     },
+    "nintendo": {
+        "name": "Nintendo Switch",
+        "logo": static("img/nintendo-logo.svg"),
+    },
     "goodreads": {
         "name": "Goodreads",
         "logo": static("img/logo-goodreads.svg"),

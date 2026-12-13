@@ -29,13 +29,13 @@ logger = logging.getLogger(__name__)
 
 # Providers whose account is linked through a browser or device-code hand-off.
 # Their state lives in the web session, so native opens the provider page.
-BROWSER_HANDOFF = frozenset({"plex", "trakt", "simkl", "mal", "anilist", "wetrakr", "tmdb", "storyteller"})
+BROWSER_HANDOFF = frozenset({"plex", "trakt", "simkl", "mal", "anilist", "wetrakr", "tmdb", "storyteller", "nintendo"})
 # Providers whose connection a saved account can re-probe.
 TESTABLE = frozenset({"jellyfin", "radarr", "sonarr", "mylar", "kapowarr"})
 # Providers whose "Sync now" posts only saved-account parameters on the web.
 SYNC_NOW = frozenset({
     "audiobookshelf", "radarr", "sonarr", "mylar", "kapowarr", "stremio", "storyteller", "koreader",
-    "pocketcasts", "gpodder", "xbox", "psn", "lastfm", "koito", "kavita", "komga", "bookorbit",
+    "pocketcasts", "gpodder", "xbox", "psn", "nintendo", "lastfm", "koito", "kavita", "komga", "bookorbit",
 })
 # Providers whose web "Sync now" posts to a route not named ``import_<slug>``.
 SYNC_ROUTES = {"lastfm": "poll_lastfm_manual", "koito": "poll_koito_manual"}

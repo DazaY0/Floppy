@@ -71,6 +71,7 @@ _LAZY_IMPORTERS = frozenset(
         "mangabaka",
         "mdblist",
         "mylar",
+        "nintendo",
         "playnite",
         "plex",
         "pocketcasts",
@@ -167,6 +168,7 @@ DAY_SCOPED_IMPORTERS = _LazyImporterSet(
             ("integrations.imports.koreader", "importer"),
             ("integrations.imports.audiobookshelf", "importer"),
             ("integrations.imports.hardcover", "sync_importer"),
+            ("integrations.imports.nintendo", "importer"),
             ("integrations.imports.psn", "importer"),
             ("integrations.imports.steam", "importer"),
             ("integrations.imports.xbox", "importer"),
@@ -186,6 +188,7 @@ DAY_SCOPED_IMPORTERS = _LazyImporterSet(
 
 # A sync that dies leaves its lock behind; it expires on its own after this.
 PSN_IMPORT_LOCK_SECONDS = 15 * 60
+NINTENDO_IMPORT_LOCK_SECONDS = 15 * 60
 
 
 
@@ -889,6 +892,44 @@ def import_psn_recurring(user_id, mode="new"):
     # Skip rather than risk two overlapping syncs logging the same play twice;
     # the next run picks up the same growth.
     return _run_psn_import(
+        user_id,
+        mode,
+        on_cache_error=cache_safety.ON_ERROR_SKIP,
+    )
+
+
+def _run_nintendo_import(user_id, mode, *, on_cache_error):
+    """Serialize syncs for one Nintendo Switch account."""
+    lock_key = f"nintendo_import_lock_{user_id}"
+    task_id = current_task.request.id if current_task and current_task.request else "1"
+    if not cache_safety.acquire_lock(
+        lock_key,
+        timeout=NINTENDO_IMPORT_LOCK_SECONDS,
+        on_error=on_cache_error,
+        value=task_id,
+    ):
+        logger.info("nintendo_import status=already_running user_id=%s", user_id)
+        return "Skipped: Nintendo Switch sync already in progress"
+    try:
+        return import_media(_importer("nintendo").importer, None, user_id, mode)
+    finally:
+        cache_safety.release_lock(lock_key)
+
+
+@shared_task(name="Import from Nintendo Switch")
+def import_nintendo(user_id, mode="new"):
+    """Celery task for importing game data from a connected Nintendo account."""
+    return _run_nintendo_import(
+        user_id,
+        mode,
+        on_cache_error=cache_safety.ON_ERROR_PROCEED,
+    )
+
+
+@shared_task(name="Import from Nintendo Switch (Recurring)")
+def import_nintendo_recurring(user_id, mode="new"):
+    """Recurring import task for Nintendo Switch."""
+    return _run_nintendo_import(
         user_id,
         mode,
         on_cache_error=cache_safety.ON_ERROR_SKIP,

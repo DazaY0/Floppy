@@ -126,6 +126,24 @@ def lookup_psn_reference(user, account, title_id):
     )
 
 
+def nintendo_source_account(account=None):
+    """Return the stable Nintendo account scope for one user."""
+    return str(getattr(account, "account_id", "") or "").strip()
+
+
+def lookup_nintendo_reference(user, account, title_id):
+    """Find a saved manual decision for one Nintendo title ID."""
+    return lookup_reference(
+        user,
+        "nintendo",
+        nintendo_source_account(account),
+        "nintendo_title_id",
+        title_id,
+        MediaTypes.GAME.value,
+        include_show_for_episode=False,
+    )
+
+
 def _reference_queryset(
     user,
     integration,

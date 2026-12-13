@@ -48,6 +48,7 @@ from integrations import (
     gpodder_api,
     koito_api,
     lastfm_api,
+    nintendo_api,
     pending_auth,
     pocketcasts_api,
     psn_api,
@@ -62,6 +63,7 @@ from integrations.cover_proxy_views import (
 )
 from integrations.gpodder_api import GPodderAuthError, GPodderClientError
 from integrations.imports import anilist, helpers, mangabaka, mdblist, simkl, trakt
+from integrations.imports import nintendo as nintendo_import
 from integrations.imports import plex as plex_import
 from integrations.imports import psn as psn_import
 from integrations.imports.audiobookshelf import (
@@ -144,6 +146,7 @@ from integrations.models import (
     MangaBakaAccount,
     MDBListAccount,
     MylarInstance,
+    NintendoAccount,
     PlaytimeSnapshot,
     PlexAccount,
     PlexWebhookShare,
@@ -3280,6 +3283,8 @@ def import_koreader(request):
 WETRAKR_RECURRING_TASK_NAME = "Import from WeTrakr (Recurring)"
 XBOX_RECURRING_TASK_NAME = "Import from Xbox (Recurring)"
 PSN_RECURRING_TASK_NAME = "Import from PSN (Recurring)"
+NINTENDO_RECURRING_TASK_NAME = "Import from Nintendo Switch (Recurring)"
+NINTENDO_PKCE_SESSION_KEY = "nintendo_pkce_verifier"
 CONSOLE_RECURRING_FREQUENCIES = {"daily": "*", "2days": "*/2"}
 CONSOLE_DEFAULT_IMPORT_TIME = "04:00"
 MANGABAKA_TASK_NAME = "Import from MangaBaka"
@@ -3702,6 +3707,202 @@ def import_psn(request):
 
     _run_with_lock_retry("schedule PSN import", lambda: _sync_psn_now(request))
     return redirect("import_data")
+
+
+def _nintendo_redirect(request):
+    """Redirect back to the Nintendo provider page when posted from it."""
+    next_url = request.POST.get("next", "")
+    if next_url and url_has_allowed_host_and_scheme(
+        next_url,
+        allowed_hosts={request.get_host()},
+        require_https=request.is_secure(),
+    ):
+        return redirect(next_url)
+    return redirect("import_data")
+
+
+def _nintendo_import_existing_playtime(request, default=True):
+    """Read the setup choice posted with the Nintendo Switch forms."""
+    value = request.POST.get("existing_playtime")
+    return default if value is None else value != "new_only"
+
+
+def _ensure_nintendo_schedule(user):
+    """Keep exactly one recurring Nintendo Switch sync at the fixed cadence."""
+    from django_celery_beat.models import CrontabSchedule, PeriodicTask
+
+    crontab, _ = CrontabSchedule.objects.get_or_create(
+        minute=str(user.id % 60),
+        hour=f"*/{nintendo_import.SYNC_EVERY_HOURS}",
+        day_of_week="*",
+        day_of_month="*",
+        month_of_year="*",
+        timezone=timezone.get_default_timezone(),
+    )
+    own_tasks = PeriodicTask.objects.filter(
+        _periodic_task_filter_for_user(user.id),
+        task=NINTENDO_RECURRING_TASK_NAME,
+    )
+    own_tasks.exclude(crontab=crontab).delete()
+
+    kwargs = json.dumps({"user_id": user.id, "mode": "new"})
+    task = own_tasks.first()
+    if task:
+        task.kwargs = kwargs
+        task.enabled = True
+        task.save(update_fields=["kwargs", "enabled"])
+        return
+
+    PeriodicTask.objects.create(
+        name=(
+            f"Import from Nintendo Switch for {user.username} (#{user.id}) "
+            f"every {nintendo_import.SYNC_EVERY_HOURS} hours"
+        ),
+        task=NINTENDO_RECURRING_TASK_NAME,
+        crontab=crontab,
+        kwargs=kwargs,
+        start_time=_next_crontab_run(crontab),
+        enabled=True,
+    )
+
+
+def _sync_nintendo_now(request):
+    """Queue a Nintendo sync now and make sure the recurring one is in place."""
+    _ensure_nintendo_schedule(request.user)
+    if (
+        _queue_task_or_message(
+            request,
+            tasks.import_nintendo,
+            user_id=request.user.id,
+            mode="new",
+        )
+        is False
+    ):
+        return
+    messages.info(
+        request,
+        "The Nintendo Switch sync has been queued. It repeats every "
+        f"{nintendo_import.SYNC_EVERY_HOURS} hours.",
+    )
+
+
+@login_required
+@require_GET
+def nintendo_auth_start(request):
+    """Generate a PKCE challenge, store its verifier in session, and open Nintendo login."""
+    authorize_url, code_verifier = nintendo_api.build_authorize_url()
+    request.session[NINTENDO_PKCE_SESSION_KEY] = code_verifier
+    return redirect(authorize_url)
+
+
+@login_required
+@require_POST
+def nintendo_connect(request):
+    """Connect a Nintendo Switch account from the copied OAuth redirect link."""
+    callback_url = request.POST.get("callback_url", "").strip()
+    if not callback_url:
+        messages.error(request, "Paste the copied Nintendo login link before connecting.")
+        return _nintendo_redirect(request)
+
+    code_verifier = request.session.get(NINTENDO_PKCE_SESSION_KEY, "")
+    try:
+        session_token = nintendo_api.exchange_session_token(callback_url, code_verifier)
+        account_id, nickname = nintendo_api.get_account(session_token)
+    except helpers.MediaImportError as error:
+        messages.error(
+            request,
+            f"Could not connect to Nintendo Switch: {error}",
+        )
+        return _nintendo_redirect(request)
+    except Exception as error:
+        logger.exception("Failed to connect to Nintendo Switch")
+        messages.error(
+            request,
+            "Failed to connect to Nintendo Switch "
+            f"({exception_summary(error)}). Check the logs for details.",
+        )
+        return _nintendo_redirect(request)
+
+    request.session.pop(NINTENDO_PKCE_SESSION_KEY, None)
+
+    def _connect():
+        previous = NintendoAccount.objects.filter(user=request.user).first()
+        new_account = previous is None or previous.account_id != account_id
+        if new_account:
+            PlaytimeSnapshot.objects.filter(
+                user=request.user,
+                source="nintendo",
+            ).delete()
+        NintendoAccount.objects.update_or_create(
+            user=request.user,
+            defaults={
+                **({"last_sync_at": None} if new_account else {}),
+                "session_token": helpers.encrypt(session_token),
+                "account_id": account_id,
+                "nickname": nickname,
+                "import_existing_playtime": _nintendo_import_existing_playtime(request),
+                "connection_broken": False,
+                "last_error_message": "",
+            },
+        )
+
+    _run_with_lock_retry("connect Nintendo Switch", _connect)
+    messages.success(
+        request,
+        f"Connected to Nintendo Switch as {nickname or account_id}.",
+    )
+    _run_with_lock_retry(
+        "schedule Nintendo Switch import",
+        lambda: _sync_nintendo_now(request),
+    )
+    return _nintendo_redirect(request)
+
+
+@login_required
+@require_POST
+def nintendo_disconnect(request):
+    """Disconnect the Nintendo Switch integration."""
+    from django_celery_beat.models import PeriodicTask
+
+    def _disconnect():
+        PeriodicTask.objects.filter(
+            _periodic_task_filter_for_user(request.user.id),
+            task=NINTENDO_RECURRING_TASK_NAME,
+        ).delete()
+        NintendoAccount.objects.filter(user=request.user).delete()
+        PlaytimeSnapshot.objects.filter(
+            user=request.user,
+            source="nintendo",
+        ).delete()
+
+    _run_with_lock_retry("disconnect Nintendo Switch", _disconnect)
+    request.session.pop(NINTENDO_PKCE_SESSION_KEY, None)
+    messages.info(request, "Disconnected Nintendo Switch.")
+    return _nintendo_redirect(request)
+
+
+@login_required
+@require_POST
+def import_nintendo(request):
+    """Queue a Nintendo Switch sync and ensure the recurring schedule exists."""
+    account = getattr(request.user, "nintendo_account", None)
+    if not account:
+        messages.error(request, "Connect Nintendo Switch before importing.")
+        return _nintendo_redirect(request)
+
+    wants_existing = _nintendo_import_existing_playtime(
+        request,
+        default=account.import_existing_playtime,
+    )
+    if wants_existing != account.import_existing_playtime:
+        account.import_existing_playtime = wants_existing
+        account.save(update_fields=["import_existing_playtime"])
+
+    _run_with_lock_retry(
+        "schedule Nintendo Switch import",
+        lambda: _sync_nintendo_now(request),
+    )
+    return _nintendo_redirect(request)
 
 
 @require_POST
@@ -5145,7 +5346,7 @@ def match_reference_map(request, reference_id):
     query = query.strip()
     back_url = (
         f"{reverse('provider_detail', args=[reference.integration])}?tab=activity"
-        if reference.integration == "psn"
+        if reference.integration in {"psn", "nintendo"}
         else reverse("integrations")
     )
     candidates = []

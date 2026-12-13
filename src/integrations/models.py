@@ -1664,6 +1664,42 @@ class PSNAccount(models.Model):
         return bool(self.npsso) and not self.connection_broken
 
 
+class NintendoAccount(models.Model):
+    """Store Nintendo Store (znej) session credentials and sync state."""
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="nintendo_account",
+    )
+    session_token = models.TextField(help_text="Encrypted Nintendo session token")
+    account_id = models.CharField(max_length=64, blank=True, default="")
+    nickname = models.CharField(max_length=64, blank=True, default="")
+    last_sync_at = models.DateTimeField(null=True, blank=True)
+    # Setup choice, read the first time a played game is seen: record the
+    # lifetime playtime Nintendo already holds, or only track play from now on.
+    import_existing_playtime = models.BooleanField(default=True)
+    connection_broken = models.BooleanField(default=False)
+    last_error_message = models.TextField(blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        """Model options."""
+
+        verbose_name = "Nintendo Switch account"
+        verbose_name_plural = "Nintendo Switch accounts"
+
+    def __str__(self):
+        """Readable representation."""
+        return f"NintendoAccount({self.user.username})"
+
+    @property
+    def is_connected(self):
+        """Return True when the account appears connected."""
+        return bool(self.session_token) and not self.connection_broken
+
+
 class PlaytimeSnapshot(models.Model):
     """The lifetime playtime a console service last reported for one game.
 

@@ -301,6 +301,18 @@ urlpatterns = [
     path("import/psn/disconnect", views.psn_disconnect, name="psn_disconnect"),
     path("import/psn", views.import_psn, name="import_psn"),
     path(
+        "import/nintendo/authorize",
+        views.nintendo_auth_start,
+        name="nintendo_auth_start",
+    ),
+    path("import/nintendo/connect", views.nintendo_connect, name="nintendo_connect"),
+    path(
+        "import/nintendo/disconnect",
+        views.nintendo_disconnect,
+        name="nintendo_disconnect",
+    ),
+    path("import/nintendo", views.import_nintendo, name="import_nintendo"),
+    path(
         "import/pocketcasts/connect",
         views.pocketcasts_connect,
         name="pocketcasts_connect",

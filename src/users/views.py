@@ -79,6 +79,7 @@ from integrations import (
     stremio_catalog,
     tasks,
 )
+from integrations.imports import nintendo as nintendo_import
 from integrations.imports import plex as plex_import
 from integrations.imports import psn as psn_import
 from integrations.imports import trakt as trakt_imports
@@ -2486,6 +2487,7 @@ def import_data_context(request):
     xbox_account = getattr(user, "xbox_account", None)
     mangabaka_account = getattr(user, "mangabaka_account", None)
     psn_account = getattr(user, "psn_account", None)
+    nintendo_account = getattr(user, "nintendo_account", None)
 
     audiobookshelf_poll_interval = getattr(
         settings, "AUDIOBOOKSHELF_POLL_INTERVAL_MINUTES", 15
@@ -2587,6 +2589,8 @@ def import_data_context(request):
         "mangabaka_account": mangabaka_account,
         "psn_account": psn_account,
         "psn_sync_hours": psn_import.SYNC_EVERY_HOURS,
+        "nintendo_account": nintendo_account,
+        "nintendo_sync_hours": nintendo_import.SYNC_EVERY_HOURS,
         "lastfm_periodic_task": lastfm_periodic_task,
         "lastfm_poll_interval": lastfm_poll_interval,
         "lastfm_history_status_label": lastfm_history_status_label,
