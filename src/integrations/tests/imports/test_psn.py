@@ -1426,3 +1426,267 @@ class PSNViewTests(TestCase):
             ).count(),
             1,
         )
+
+
+class PSNManualRemapTests(TestCase):
+    """Unmatched PSN titles can be manually mapped to an IGDB game or ignored."""
+
+    def setUp(self):
+        user_model = get_user_model()
+        self.user = user_model.objects.create_user(username="remap_user", password="pw")
+        self.other_user = user_model.objects.create_user(username="other_user", password="pw")
+        self.account = PSNAccount.objects.create(
+            user=self.user,
+            npsso=helpers.encrypt("npsso-token"),
+            account_id="1234567890",
+            online_id="TestPlayer",
+        )
+        self.client.force_login(self.user)
+
+    def _title(self, title_id, name, minutes=600):
+        now = timezone.now()
+        return {
+            "title_id": title_id,
+            "name": name,
+            "image_url": "",
+            "minutes": minutes,
+            "first_played": now - timedelta(days=5),
+            "last_played": now - timedelta(hours=1),
+            "play_count": 3,
+        }
+
+    @patch("integrations.imports.psn.services.search")
+    @patch("integrations.imports.psn.psn_api.get_played_games")
+    def test_unmatched_psn_titles_queue_for_review_while_matched_titles_do_not(
+        self,
+        mock_played,
+        mock_search,
+    ):
+        from integrations.models import ExternalReference, ExternalReferenceReviewStatus
+
+        mock_played.return_value = (
+            [
+                self._title("CUSA01439_00", "The Witcher 3: Wild Hunt — Remastered"),
+                self._title("CUSA08161_00", "Devil May Cry 5 Series"),
+                self._title("PPSA01234_00", "Hades"),
+            ],
+            [],
+        )
+
+        def fake_search(_media_type, query, _page, **_kwargs):
+            if query == "Hades":
+                return {
+                    "results": [{"media_id": "113112", "title": "Hades", "image": ""}],
+                }
+            return {"results": []}
+
+        mock_search.side_effect = fake_search
+
+        _counts, warnings = psn.importer(None, self.user, "new")
+
+        self.assertIn("CUSA01439_00", warnings)
+        self.assertIn("CUSA08161_00", warnings)
+        refs = list(
+            ExternalReference.objects.filter(user=self.user, integration="psn")
+            .order_by("external_identity"),
+        )
+        self.assertEqual(
+            [(ref.external_identity, ref.review_status, ref.media_type) for ref in refs],
+            [
+                (
+                    "CUSA01439_00",
+                    ExternalReferenceReviewStatus.NEEDS_REVIEW.value,
+                    MediaTypes.GAME.value,
+                ),
+                (
+                    "CUSA08161_00",
+                    ExternalReferenceReviewStatus.NEEDS_REVIEW.value,
+                    MediaTypes.GAME.value,
+                ),
+            ],
+        )
+
+    @patch("integrations.imports.psn.services.search")
+    @patch("integrations.imports.psn.psn_api.get_played_games")
+    def test_saved_remap_routes_playtime_to_existing_library_game_without_igdb_search(
+        self,
+        mock_played,
+        mock_search,
+    ):
+        from integrations.models import ExternalReference, ExternalReferenceReviewStatus
+
+        witcher = Item.objects.create(
+            media_id="1942",
+            source=Sources.IGDB.value,
+            media_type=MediaTypes.GAME.value,
+            title="The Witcher 3: Wild Hunt",
+            image="",
+        )
+        Game.objects.create(
+            item=witcher,
+            user=self.user,
+            status=Status.IN_PROGRESS.value,
+            progress=300,
+        )
+        ExternalReference.objects.create(
+            user=self.user,
+            integration="psn",
+            source_account="1234567890",
+            external_namespace="psn_title_id",
+            external_identity="CUSA01439_00",
+            media_type=MediaTypes.GAME.value,
+            corrected_item=witcher,
+            review_status=ExternalReferenceReviewStatus.CORRECTED.value,
+            metadata={"title": "The Witcher 3: Wild Hunt — Remastered"},
+        )
+        ExternalReference.objects.create(
+            user=self.user,
+            integration="psn",
+            source_account="1234567890",
+            external_namespace="psn_title_id",
+            external_identity="CUSA12894_00",
+            media_type=MediaTypes.GAME.value,
+            review_status=ExternalReferenceReviewStatus.IGNORED.value,
+            metadata={"title": "Warface: Clutch"},
+        )
+
+        # First sync baselines the existing tracked game without searching IGDB.
+        mock_played.return_value = (
+            [
+                self._title("CUSA01439_00", "The Witcher 3: Wild Hunt — Remastered", minutes=600),
+                self._title("CUSA12894_00", "Warface: Clutch", minutes=120),
+            ],
+            [],
+        )
+        counts, warnings = psn.importer(None, self.user, "new")
+        self.assertEqual(warnings, "")
+        self.assertEqual(counts["baseline"], 1)
+        mock_search.assert_not_called()
+
+        # Second sync logs the new playtime directly onto the original Witcher 3 item.
+        mock_played.return_value = (
+            [
+                self._title("CUSA01439_00", "The Witcher 3: Wild Hunt — Remastered", minutes=690),
+                self._title("CUSA12894_00", "Warface: Clutch", minutes=180),
+            ],
+            [],
+        )
+        counts, warnings = psn.importer(None, self.user, "new")
+        self.assertEqual(warnings, "")
+        self.assertEqual(counts["created"], 1)
+        self.assertEqual(
+            Game.objects.filter(user=self.user, item=witcher).count(),
+            2,
+        )
+        latest = Game.objects.filter(user=self.user, item=witcher).order_by("-id").first()
+        self.assertEqual(latest.progress, 90)
+        mock_search.assert_not_called()
+
+    @patch("integrations.imports.psn.services.search")
+    @patch("integrations.imports.psn.psn_api.get_played_games")
+    def test_automatic_match_clears_stale_needs_review_reference(
+        self,
+        mock_played,
+        mock_search,
+    ):
+        from integrations.models import ExternalReference, ExternalReferenceReviewStatus
+
+        ExternalReference.objects.create(
+            user=self.user,
+            integration="psn",
+            source_account="1234567890",
+            external_namespace="psn_title_id",
+            external_identity="CUSA08161_00",
+            media_type=MediaTypes.GAME.value,
+            review_status=ExternalReferenceReviewStatus.NEEDS_REVIEW.value,
+            metadata={"title": "Devil May Cry 5 Series"},
+        )
+        mock_played.return_value = (
+            [self._title("CUSA08161_00", "Devil May Cry 5 Series", minutes=120)],
+            [],
+        )
+        mock_search.return_value = {
+            "results": [{"media_id": "103298", "title": "Devil May Cry 5", "image": ""}],
+        }
+
+        psn.importer(None, self.user, "new")
+
+        self.assertFalse(
+            ExternalReference.objects.filter(
+                user=self.user,
+                external_identity="CUSA08161_00",
+            ).exists(),
+        )
+
+    @patch("integrations.views.services.search")
+    def test_web_map_and_remove_flow_for_unmatched_psn_reference(self, mock_search):
+        from integrations.models import ExternalReference, ExternalReferenceReviewStatus
+
+        witcher = Item.objects.create(
+            media_id="1942",
+            source=Sources.IGDB.value,
+            media_type=MediaTypes.GAME.value,
+            title="The Witcher 3: Wild Hunt",
+            image="",
+        )
+        reference = ExternalReference.objects.create(
+            user=self.user,
+            integration="psn",
+            source_account="1234567890",
+            external_namespace="psn_title_id",
+            external_identity="CUSA01439_00",
+            media_type=MediaTypes.GAME.value,
+            review_status=ExternalReferenceReviewStatus.NEEDS_REVIEW.value,
+            metadata={"title": "The Witcher 3: Wild Hunt — Remastered"},
+        )
+        mock_search.return_value = {
+            "results": [
+                {
+                    "media_id": "1942",
+                    "title": "The Witcher 3: Wild Hunt",
+                    "year": 2015,
+                    "image": "",
+                },
+            ],
+        }
+
+        activity = self.client.get(reverse("provider_detail", args=["psn"]) + "?tab=activity")
+        self.assertContains(activity, "The Witcher 3: Wild Hunt — Remastered")
+        self.assertContains(activity, reverse("match_reference_map", args=[reference.pk]))
+
+        search_page = self.client.get(
+            reverse("match_reference_map", args=[reference.pk]),
+            {"q": "Witcher 3"},
+        )
+        self.assertContains(search_page, "The Witcher 3: Wild Hunt")
+        self.assertContains(search_page, "Map to this game")
+
+        mapped = self.client.post(
+            reverse("match_reference_map", args=[reference.pk]),
+            {"q": "Witcher 3", "destination_media_id": "1942"},
+        )
+        self.assertRedirects(
+            mapped,
+            reverse("provider_detail", args=["psn"]) + "?tab=activity",
+        )
+        reference.refresh_from_db()
+        self.assertEqual(reference.review_status, ExternalReferenceReviewStatus.CORRECTED.value)
+        self.assertEqual(reference.corrected_item, witcher)
+
+        # Removing a correction on an unmatched reference returns it to needs_review.
+        removed = self.client.post(
+            reverse("match_reference_status", args=[reference.pk, "remove"]),
+            {"next": reverse("provider_detail", args=["psn"]) + "?tab=activity"},
+        )
+        self.assertRedirects(
+            removed,
+            reverse("provider_detail", args=["psn"]) + "?tab=activity",
+        )
+        reference.refresh_from_db()
+        self.assertEqual(reference.review_status, ExternalReferenceReviewStatus.NEEDS_REVIEW.value)
+        self.assertIsNone(reference.corrected_item)
+
+        # Another user cannot view or map this reference.
+        self.client.force_login(self.other_user)
+        forbidden = self.client.get(reverse("match_reference_map", args=[reference.pk]))
+        self.assertEqual(forbidden.status_code, 404)

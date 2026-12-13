@@ -1105,8 +1105,8 @@ Status: `Partial / coexisting`
 
 Status: `Partial / coexisting`
 
-- `frontend/pages/MetadataReviewView.jsx`
-- `expo/app/screens/MetadataReviewScreen.jsx` (shared Activity settings shell; queue/preview ownership preserved; browser acceptance and current iOS/Android runtime verification pending)
+- `frontend/pages/MetadataReviewView.jsx` (shared movie/show match fix and manual game reference IGDB remap)
+- `expo/app/screens/MetadataReviewScreen.jsx` (shared Activity settings shell; queue/preview/game-remap ownership; browser acceptance and iOS/Android runtime verification blocked by missing local Chromium/node_modules and simulator runtimes)
 
 ## SET-METADATA
 
@@ -1370,6 +1370,7 @@ Status: `Legacy`
 
 - `src/static/js/matchFixReview.js`
 - `src/templates/integrations/match_fix.html`
+- `src/templates/integrations/match_reference_map.html`
 
 ## INTEGRATION-PANELS
 

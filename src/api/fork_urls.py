@@ -1236,6 +1236,16 @@ urlpatterns = [
         name="api_metadata_review_reference",
     ),
     re_path(
+        r"^metadata-review/references/(?P<reference_id>\d+)/candidates/?$",
+        fork_views_providers.MetadataReviewReferenceCandidatesView.as_view(),
+        name="api_metadata_review_reference_candidates",
+    ),
+    re_path(
+        r"^metadata-review/references/(?P<reference_id>\d+)/map/?$",
+        fork_views_providers.MetadataReviewReferenceMapView.as_view(),
+        name="api_metadata_review_reference_map",
+    ),
+    re_path(
         r"^metadata-review/items/(?P<item_id>\d+)/candidates/?$",
         fork_views_providers.MetadataMatchCandidatesView.as_view(),
         name="api_metadata_match_candidates",

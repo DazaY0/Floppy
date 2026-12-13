@@ -10,9 +10,14 @@ export const metadataReviewCopy = {
   title: 'Matching review',
   copy: 'These provider identities were not safe to match automatically.',
   savedTitle: 'Saved match decisions',
-  savedCopy: 'These decisions are applied to future Plex and Trakt imports.',
+  savedCopy: 'These decisions are applied to future imports.',
   empty: 'Nothing needs a match decision.',
   fix: 'Fix match',
+  mapGame: 'Map game',
+  mapTitle: 'Map game',
+  mapIntro: 'Choose the IGDB game for “{title}”. Future syncs will use this match.',
+  mapChoose: 'Map to this game',
+  mapped: 'Game mapped. Future syncs will use this match.',
   edit: 'Edit',
   ignore: 'Ignore',
   remove: 'Remove',
@@ -51,19 +56,61 @@ export const metadataReviewCopy = {
 
 const KIND = { matched: 'matched', suggested: 'suggested' };
 
-function ReferenceRow({ row, saved, copy, palette, buttonPalette, busy, onFix, onReference }) {
+function ReferenceRow({ row, saved, copy, palette, buttonPalette, busy, onFix, onMap, onReference }) {
   const target = row.corrected || row.matched;
+  const isGame = row.media_type === 'game';
+  const identitySuffix = isGame && row.identity && row.title !== row.identity ? ` · ${row.identity}` : '';
   return <View style={[styles.reference, { borderColor: palette.border }]}>
     <View style={styles.referenceCopy}>
-      <Text style={[styles.title, { color: palette.text }]} numberOfLines={2}>{row.title} ({row.integration})</Text>
+      <Text style={[styles.title, { color: palette.text }]} numberOfLines={2}>
+        {row.title} ({row.integration}{identitySuffix})
+      </Text>
+      {saved && row.corrected?.title ? <Text style={[styles.copy, { color: palette.textSecondary }]} numberOfLines={1}>→ {row.corrected.title}</Text> : null}
       {saved ? <Text style={[styles.copy, { color: palette.textMuted }]}>{row.review_status_label}</Text> : null}
     </View>
     <View style={styles.row}>
-      {target ? <Button label={saved ? copy.edit : copy.fix} tone="surface" disabled={busy}
+      {isGame && onMap ? <Button label={saved ? copy.edit : copy.mapGame} tone="surface" disabled={busy}
+        onPress={() => onMap(row)} palette={buttonPalette} /> : target ? <Button label={saved ? copy.edit : copy.fix} tone="surface" disabled={busy}
         onPress={() => onFix(target)} palette={buttonPalette} /> : null}
       <Button label={saved ? copy.remove : copy.ignore} tone="surface" disabled={busy}
         onPress={() => onReference(row, saved ? 'remove' : 'ignored')} palette={buttonPalette} />
     </View>
+  </View>;
+}
+
+function MapReferenceFlow({ reference, copy, palette, buttonPalette, onSearch, onApply, onDone }) {
+  const [query, setQuery] = useState('');
+  const [results, setResults] = useState(null);
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+
+  async function guard(kind, action) {
+    if (busy) return;
+    setBusy(kind);
+    setError('');
+    try { await action(); } catch (reason) { setError(reason?.message || 'The request failed. Try again.'); } finally { setBusy(''); }
+  }
+
+  const search = () => guard('search', async () => {
+    const found = await onSearch(reference.id, { q: query });
+    setResults(found.results);
+  });
+  const choose = result => guard(result.id, async () => {
+    await onApply(reference.id, { q: query, destinationMediaId: result.id });
+    onDone(true);
+  });
+
+  return <View style={styles.stack} testID="metadata-map-flow">
+    <Text role="heading" aria-level={2} style={[styles.heading, { color: palette.text }]}>{copy.mapTitle}</Text>
+    <Text style={[styles.copy, { color: palette.textMuted }]}>{copy.mapIntro.replace('{title}', reference.title)}</Text>
+    <TextField id="map-query" name="q" label={copy.searchLabel} value={query} onChangeText={setQuery} palette={palette} />
+    <View style={styles.row}>
+      <Button label={copy.search} busy={busy === 'search'} disabled={!query.trim() || !!busy} onPress={search} palette={buttonPalette} />
+      <Button label={copy.cancel} tone="surface" onPress={() => onDone(false)} palette={buttonPalette} />
+    </View>
+    {results ? <MetadataMatchResults model={{ results: results.map(result => ({ ...result, actionLabel: copy.mapChoose })), variant: 'libraryMove', query }}
+      busyId={busy} palette={palette} onChoose={choose} /> : null}
+    {error ? <Text accessibilityRole="alert" style={[styles.copy, { color: palette.danger }]}>{error}</Text> : null}
   </View>;
 }
 
@@ -177,12 +224,15 @@ export function MetadataReviewView({
   onSearch,
   onPreview,
   onApply,
+  onMapSearch,
+  onMapApply,
   onChanged,
   initialItem = null,
   heading = true,
 }) {
   const copy = { ...metadataReviewCopy, ...(labels || {}) };
   const [fixing, setFixing] = useState(initialItem);
+  const [mappingRef, setMappingRef] = useState(null);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState('');
   const [notice, setNotice] = useState('');
@@ -206,6 +256,13 @@ export function MetadataReviewView({
         onDone={applied => { setFixing(null); if (applied) { setNotice(copy.applied); onChanged?.(); } }} />
     </View>;
   }
+  if (mappingRef) {
+    return <View style={styles.page}>
+      <MapReferenceFlow reference={mappingRef} copy={copy} palette={palette} buttonPalette={buttonPalette}
+        onSearch={onMapSearch} onApply={onMapApply}
+        onDone={applied => { setMappingRef(null); if (applied) { setNotice(copy.mapped); onChanged?.(); } }} />
+    </View>;
+  }
   async function reference(row, action) {
     if (busy) return;
     setBusy(true);
@@ -222,12 +279,12 @@ export function MetadataReviewView({
     {!needsReview.length && !saved.length ? <Text style={[styles.copy, { color: palette.textMuted }]}>{copy.empty}</Text> : null}
     {needsReview.length ? <SettingsCard title={copy.title} palette={card}>
       {needsReview.map(row => <ReferenceRow key={row.id} row={row} copy={copy} palette={palette} buttonPalette={buttonPalette}
-        busy={busy} onFix={setFixing} onReference={reference} />)}
+        busy={busy} onFix={setFixing} onMap={onMapSearch && onMapApply ? setMappingRef : null} onReference={reference} />)}
     </SettingsCard> : null}
     {saved.length ? <SettingsCard title={copy.savedTitle} palette={card}>
       <Text style={[styles.copy, { color: palette.textMuted }]}>{copy.savedCopy}</Text>
       {saved.map(row => <ReferenceRow key={row.id} saved row={row} copy={copy} palette={palette} buttonPalette={buttonPalette}
-        busy={busy} onFix={setFixing} onReference={reference} />)}
+        busy={busy} onFix={setFixing} onMap={onMapSearch && onMapApply ? setMappingRef : null} onReference={reference} />)}
     </SettingsCard> : null}
   </View>;
 }

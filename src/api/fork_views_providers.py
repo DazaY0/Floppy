@@ -985,6 +985,145 @@ class MetadataReviewReferenceView(drf_views.APIView):
         return _call(request, match_reference_status, reference_id, action)
 
 
+def _game_reference(request, reference_id):
+    from app.models import MediaTypes
+    from integrations.models import ExternalReference
+
+    return (
+        ExternalReference.objects.filter(
+            pk=reference_id,
+            user=request.user,
+            media_type=MediaTypes.GAME.value,
+        )
+        .select_related("matched_item", "corrected_item")
+        .first()
+    )
+
+
+# /api/v1/metadata-review/references/<reference_id>/candidates/
+class MetadataReviewReferenceCandidatesView(drf_views.APIView):
+    """Search IGDB for a manual game match for an unmatched reference."""
+
+    @extend_schema(responses={200: OpenApiTypes.OBJECT})
+    def get(self, request, reference_id):
+        """Query: q."""
+        from app.models import MediaTypes, Sources
+        from app.providers import services
+        from integrations.views import _match_candidate_rows
+
+        reference = _game_reference(request, reference_id)
+        if reference is None:
+            return Response({"detail": "Not found."}, status=HTTP.NOT_FOUND)
+        query = (request.query_params.get("q") or "").strip()
+        candidates = []
+        if query:
+            try:
+                results = services.search(
+                    MediaTypes.GAME.value,
+                    query,
+                    1,
+                    source=Sources.IGDB.value,
+                    user=request.user,
+                )
+            except services.ProviderAPIError as error:
+                return Response(
+                    {"detail": f"Could not search {error.provider_label}."},
+                    status=HTTP.BAD_GATEWAY,
+                )
+            candidates = [
+                {
+                    "media_id": row["media_id"],
+                    "title": row["title"],
+                    "year": row["result"].get("year"),
+                    "image": row["result"].get("image") or row["result"].get("poster_path") or "",
+                }
+                for row in _match_candidate_rows(results.get("results", []))
+            ]
+        return Response(
+            {
+                "reference": _reference_row(reference),
+                "provider": Sources.IGDB.value,
+                "query": query,
+                "candidates": candidates,
+            },
+            status=HTTP.OK,
+        )
+
+
+# /api/v1/metadata-review/references/<reference_id>/map/
+class MetadataReviewReferenceMapView(drf_views.APIView):
+    """Pin a game external reference to a chosen IGDB game."""
+
+    @extend_schema(request=OpenApiTypes.OBJECT, responses={200: OpenApiTypes.OBJECT})
+    def post(self, request, reference_id):
+        """Body: {"q", "destination_media_id", "note"}."""
+        from app.models import MediaTypes, Sources
+        from app.providers import services
+        from integrations import external_references
+        from integrations.views import (
+            _match_candidate_rows,
+            _match_destination_from_result,
+        )
+
+        reference = _game_reference(request, reference_id)
+        if reference is None:
+            return Response({"detail": "Not found."}, status=HTTP.NOT_FOUND)
+        body = _json_body(request)
+        query = str(body.get("q") or "").strip()
+        destination_media_id = str(body.get("destination_media_id") or "").strip()
+        if not query or not destination_media_id:
+            return Response(
+                {"detail": "Choose a valid game match."},
+                status=HTTP.BAD_REQUEST,
+            )
+        try:
+            results = services.search(
+                MediaTypes.GAME.value,
+                query,
+                1,
+                source=Sources.IGDB.value,
+                user=request.user,
+            ).get("results", [])
+        except services.ProviderAPIError as error:
+            return Response(
+                {"detail": f"Could not search {error.provider_label}."},
+                status=HTTP.BAD_GATEWAY,
+            )
+        chosen = next(
+            (
+                row
+                for row in _match_candidate_rows(results)
+                if row["media_id"] == destination_media_id
+            ),
+            None,
+        )
+        destination = (
+            _match_destination_from_result(
+                chosen["result"],
+                MediaTypes.GAME.value,
+                Sources.IGDB.value,
+            )
+            if chosen
+            else None
+        )
+        if destination is None:
+            return Response(
+                {"detail": "Choose a valid game match."},
+                status=HTTP.BAD_REQUEST,
+            )
+        external_references.save_correction(
+            [reference.pk],
+            user=request.user,
+            destination=destination,
+            note=str(body.get("note") or ""),
+        )
+        reference.refresh_from_db()
+        return Response(
+            {"ok": True, "reference": _reference_row(reference)},
+            status=HTTP.OK,
+        )
+
+
 def _match_source(request, item_id):
     from django.http import Http404
 

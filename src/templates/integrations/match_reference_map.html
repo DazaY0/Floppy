@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% load ui_tags %}
+{% load i18n %}
+
+{% block title %}
+  {% translate "Map game" %} - {{ reference_title }}
+{% endblock title %}
+
+{% block content %}
+  <div class="mx-auto max-w-5xl space-y-6">
+    <header>
+      <a href="{{ back_url }}"
+         class="inline-flex items-center gap-1 text-sm text-[var(--color-text-muted)] hover:text-[var(--color-text)] transition-colors mb-3">
+        {% include "app/icons/chevron-left.svg" with classes="w-4 h-4" %}
+        {% translate "Back" %}
+      </a>
+      <h1 class="text-3xl font-bold mb-2">{% translate "Map game" %}</h1>
+      <p class="text-[var(--color-text-muted)]">
+        {% blocktranslate trimmed with title=reference_title identity=reference.external_identity provider=provider_label %}
+          Choose the {{ provider }} game for “{{ title }}” ({{ identity }}). Future syncs will use this match.
+        {% endblocktranslate %}
+      </p>
+      {% if reference.corrected_item %}
+        <p class="mt-2 text-sm text-[var(--color-text-secondary)]">
+          {% blocktranslate trimmed with current=reference.corrected_item.title %}
+            Currently mapped to {{ current }}.
+          {% endblocktranslate %}
+        </p>
+      {% endif %}
+    </header>
+
+    <section class="space-y-4">
+      <form method="get" class="flex flex-wrap gap-2">
+        <input name="q"
+               value="{{ query }}"
+               placeholder="{% translate "Search games" %}"
+               class="h-10 min-w-0 flex-1 rounded-md border border-[var(--color-surface-border)] bg-[var(--color-surface)] px-3 text-sm text-[var(--color-text)]">
+        {% button _("Search") "primary" "base" submit=True %}
+      </form>
+
+      {% if query %}
+        <div class="space-y-2">
+          {% for candidate in candidates %}
+            <form method="post"
+                  class="flex items-center justify-between gap-4 rounded-lg bg-[var(--color-surface-strong)] px-4 py-3">
+              {% csrf_token %}
+              <input type="hidden" name="q" value="{{ query }}">
+              <input type="hidden"
+                     name="destination_media_id"
+                     value="{{ candidate.media_id }}">
+              <span class="min-w-0 truncate">{{ candidate.title }}
+                {% if candidate.result.year %}
+                  <span class="text-[var(--color-text-muted)]">({{ candidate.result.year }})</span>
+                {% endif %}
+              </span>
+              <button type="submit"
+                      class="shrink-0 inline-flex items-center rounded-md border border-[var(--color-surface-border)] bg-[var(--color-surface)] px-4 py-2 text-sm text-[var(--color-text)] shadow-sm transition-colors hover:bg-[var(--color-surface-muted)] cursor-pointer">
+                {% translate "Map to this game" %}
+              </button>
+            </form>
+          {% empty %}
+            <p class="text-sm text-[var(--color-text-muted)]">
+              {% blocktranslate with provider=provider_label %}No {{ provider }} results found.{% endblocktranslate %}
+            </p>
+          {% endfor %}
+        </div>
+      {% endif %}
+    </section>
+  </div>
+{% endblock content %}

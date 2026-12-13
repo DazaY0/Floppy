@@ -44,19 +44,28 @@ test('remote actions call the review endpoints', async () => {
   const preview = previewFromPayload({ token: 't', destination: { id: 7 } });
   await actions.queue();
   await actions.reference(2, 'ignored');
+  await actions.referenceCandidates(2, { q: 'witcher' });
+  await actions.mapReference(2, { q: 'witcher', destinationMediaId: '1942' });
   await actions.candidates(5, { q: 'a', provider: '' });
   await actions.preview(5, { provider: 'tmdb', q: 'a', destinationMediaId: '9' });
   await actions.apply(5, preview, {});
   assert.deepEqual(calls.map(call => `${call.options?.method || 'GET'} ${call.path}`), [
     'GET /api/v1/metadata-review/',
     'POST /api/v1/metadata-review/references/2/',
+    'GET /api/v1/metadata-review/references/2/candidates/',
+    'POST /api/v1/metadata-review/references/2/map/',
     'GET /api/v1/metadata-review/items/5/candidates/',
     'POST /api/v1/metadata-review/items/5/preview/',
     'POST /api/v1/metadata-review/items/5/apply/',
   ]);
-  assert.deepEqual(calls[2].options.query, { q: 'a' });
+  assert.deepEqual(calls[2].options.query, { q: 'witcher' });
+  assert.deepEqual(calls[3].options.body, { q: 'witcher', destination_media_id: '1942', note: '' });
+  assert.deepEqual(calls[4].options.query, { q: 'a' });
 });
 
 test('local actions report the reason', async () => {
-  assert.equal((await createLocalMetadataReviewActions('r').queue()).local, true);
+  const local = createLocalMetadataReviewActions('r');
+  assert.equal((await local.queue()).local, true);
+  assert.equal((await local.referenceCandidates(2, { q: 'w' })).local, true);
+  assert.equal((await local.mapReference(2, { q: 'w', destinationMediaId: '1942' })).local, true);
 });

@@ -1186,16 +1186,16 @@ templates are compatibility/composition sources, not equally active parallel pag
 
 ### REVIEW-QUEUE — Metadata review queue
 
-- MetadataReviewScreen now reuses the settings shell with Activity active. Candidate/preview/apply ownership and the existing portable MetadataReviewView remain unchanged. Browser queue/decision acceptance is pending; no real decision was removed. Existing server review bodies retire only after full parity. iOS/Android: not verified for this revision.
-- Purpose/usage: review queue, candidate search, preview, apply, ignore and remove for metadata matches (not the episode-order tool in `METADATA-REVIEW`).
-- Status: `Partial / coexisting`. `frontend/pages/MetadataReviewView.jsx` (`MetadataReviewView`) is React-owned shared presentation consumed by native `MetadataReviewScreen.jsx`; no web mount, so the server page keeps its legacy body.
+- MetadataReviewScreen reuses the settings shell with Activity active. Candidate/preview/apply ownership for movies/shows and manual IGDB reference mapping for unmatched game references (e.g. PSN title IDs) live in the shared portable `MetadataReviewView`. Browser queue/decision acceptance is pending (no local Chromium/node_modules in this checkout); no real decision was removed. Existing server review bodies (`integration_activity.html`, `match_fix.html`, `match_reference_map.html`) retire only after full web mount parity. iOS/Android: not verified for this revision (no simulator/emulator runtime available in this environment).
+- Purpose/usage: review queue, candidate search, preview, apply, manual game reference mapping, ignore and remove for metadata matches (not the episode-order tool in `METADATA-REVIEW`).
+- Status: `Partial / coexisting`. `frontend/pages/MetadataReviewView.jsx` (`MetadataReviewView`) is React-owned shared presentation consumed by native `MetadataReviewScreen.jsx`; no web mount yet, so the server pages keep their legacy bodies (`src/templates/users/providers/integration_activity.html`, `src/templates/integrations/match_reference_map.html`).
 - Implementation: `frontend/pages/MetadataReviewView.jsx`, `expo/app/screens/MetadataReviewScreen.jsx`, `expo/app/data/metadataReviewTransport.js`, `metadataReviewTransportCore.js`.
-- Contract: queue and candidate payloads from the API; apply and ignore are explicit user actions.
-- Data: `src/api` metadata review views.
-- Reuse/blockers: retire the server body when the web page mounts `MetadataReviewView`.
+- Contract: queue, item candidates/preview/apply, and game reference candidates/map payloads from `/api/v1/metadata-review/`; apply, map, ignore and remove are explicit user actions.
+- Data: `src/api/fork_views_providers.py` metadata review views, `src/integrations/views.py` (`match_fix`, `match_reference_map`, `match_reference_status`), `src/integrations/external_references.py`.
+- Reuse/blockers: retire the server bodies (`integration_activity.html`, `match_fix.html`, `match_reference_map.html`) when the web page mounts `MetadataReviewView`.
 - Native readiness: `Primitives` (react-native primitives, props only; the device gate has not passed, so never `Ready`).
-- Verification: Browser: not run (bundle compile and node/Django tests only; Expo web build with native-variant preview, FLOPPY_PREVIEW_NATIVE=1, pending coordinator visual pass). iOS: Not verified. Android: Not verified.
-- Validation targets: `expo` `npm run test:transport` (metadataReviewTransportCore tests).
+- Verification: Browser: Structural only (Django template + view tests pass; Playwright Chromium and `node_modules` unavailable in this environment). iOS: Structural only (no simulator runtime installed). Android: Structural only (no Android SDK/emulator installed).
+- Validation targets: `expo` `metadataReviewTransportCore.test.mjs`, `src/integrations/tests/imports/test_psn.py`, `src/api/tests/test_fork_providers.py`.
 
 ### SET-METADATA — Credentials, defaults and repair
 
@@ -1409,13 +1409,13 @@ templates are compatibility/composition sources, not equally active parallel pag
 
 ### MATCH-REVIEW — Integration match correction
 
-- Purpose/usage: unmatched/incorrect media review.
-- Status: `Legacy`. Server template with a plain JavaScript review script; uses `Button`.
-- Implementation: `src/templates/integrations/match_fix.html`, `src/static/js/matchFixReview.js`.
+- Purpose/usage: unmatched/incorrect media review and manual game reference remapping (e.g. PSN title IDs to IGDB games).
+- Status: `Legacy`. Server templates with plain JavaScript review script; uses `Button`. Retire when web mounts `MetadataReviewView` (`REVIEW-QUEUE`).
+- Implementation: `src/templates/integrations/match_fix.html`, `src/templates/integrations/match_reference_map.html`, `src/static/js/matchFixReview.js`.
 - Contract: filters/candidates/chosen identity, POST/error and retained tracking semantics.
-- Data: integration views and `src/integrations/match_corrections.py`.
+- Data: integration views (`match_fix`, `match_reference_map`, `match_reference_status`), `src/integrations/match_corrections.py`, `src/integrations/external_references.py`.
 - Reuse/blockers: shared selection/review pattern; distinct correction semantics and permissions remain explicit.
-- Validation targets: `src/integrations/tests/test_matching_and_corrections.py`.
+- Validation targets: `src/integrations/tests/test_matching_and_corrections.py`, `src/integrations/tests/imports/test_psn.py`.
 
 ### INTEGRATION-PANELS — Library/download and Seerr requests
 

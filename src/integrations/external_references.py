@@ -1,4 +1,4 @@
-"""Persistence and lookup helpers for Plex and Trakt match decisions."""
+"""Persistence and lookup helpers for integration match decisions."""
 
 import hashlib
 import json
@@ -108,6 +108,24 @@ def trakt_identity(entry_data):
     return None
 
 
+def psn_source_account(account=None):
+    """Return the stable PlayStation account scope for one user."""
+    return str(getattr(account, "account_id", "") or "").strip()
+
+
+def lookup_psn_reference(user, account, title_id):
+    """Find a saved manual decision for one PSN title ID."""
+    return lookup_reference(
+        user,
+        "psn",
+        psn_source_account(account),
+        "psn_title_id",
+        title_id,
+        MediaTypes.GAME.value,
+        include_show_for_episode=False,
+    )
+
+
 def _reference_queryset(
     user,
     integration,
@@ -195,7 +213,12 @@ def reference_target(reference):
     if not reference or reference.review_status == ExternalReferenceReviewStatus.IGNORED:
         return None
     target = reference.corrected_item or reference.matched_item
-    if not target or target.source != Sources.TMDB.value:
+    expected_source = (
+        Sources.IGDB.value
+        if reference.media_type == MediaTypes.GAME.value
+        else Sources.TMDB.value
+    )
+    if not target or target.source != expected_source:
         return None
     expected_type = (
         MediaTypes.EPISODE.value

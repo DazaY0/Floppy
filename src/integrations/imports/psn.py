@@ -31,10 +31,19 @@ import app
 from app.log_safety import exception_summary, redact_secrets
 from app.models import MediaTypes, Sources, Status
 from app.providers import services
-from integrations import connection_health, import_progress, psn_api
+from integrations import (
+    connection_health,
+    external_references,
+    import_progress,
+    psn_api,
+)
 from integrations.imports import helpers, title_matching
 from integrations.imports.helpers import MediaImportError
-from integrations.models import PlaytimeSnapshot, PSNAccount
+from integrations.models import (
+    ExternalReferenceReviewStatus,
+    PlaytimeSnapshot,
+    PSNAccount,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -313,49 +322,89 @@ class PSNImporter:
         title_id = title["title_id"]
         name = title["name"] or f"Unknown Game {title_id}"
 
-        try:
-            igdb_game = self._match_with_igdb(name)
-        except services.ProviderAPIError as e:
-            # ProviderAPIError writes its own user-facing message and keeps the
-            # response body out of it; scrub it anyway before it is persisted.
-            logger.warning(
-                "IGDB lookup failed for PSN title %s: %s",
-                name,
-                exception_summary(e),
-            )
-            detail = f"{Sources.IGDB.label} error: {_safe_message(e)}"
-            self.warnings.append(f"{name} ({title_id}): {detail}")
-            self._record_failure(f"{name}: {detail}")
-            self.provider_failures += 1
-            return
-        except SoftTimeLimitExceeded:
-            # Let the import loop stop early instead of recording every
-            # remaining title as a failed lookup.
-            raise
-        except Exception as e:
-            # An unexpected exception's message is not written for display: it
-            # can carry the request URL, the response body, or the credentials
-            # sent with it, and the first one seen ends up on the account row.
-            logger.exception(
-                "Failed to process PSN title %s (%s)",
+        reference = external_references.lookup_psn_reference(
+            self.user,
+            self.account,
+            title_id,
+        )
+        decision = external_references.saved_decision(reference)
+        if decision and decision["ignored"]:
+            logger.debug(
+                "Skipping ignored PSN title %s (titleId: %s)",
                 name,
                 title_id,
             )
-            detail = exception_summary(e)
-            self.warnings.append(f"{name} ({title_id}): {detail}")
-            self._record_failure(f"{name}: {detail}")
             return
 
-        if not igdb_game:
-            logger.debug(
-                "Skipping PSN title %s (titleId: %s) - no IGDB match found",
-                name,
-                title_id,
-            )
-            self.warnings.append(
-                f"{name} ({title_id}): Couldn't find a match in {Sources.IGDB.label}",
-            )
-            return
+        target = decision["target"] if decision else None
+        if target is not None:
+            igdb_game = {
+                "media_id": target.media_id,
+                "title": target.title,
+                "image": target.image,
+            }
+        else:
+            try:
+                igdb_game = self._match_with_igdb(name)
+            except services.ProviderAPIError as e:
+                # ProviderAPIError writes its own user-facing message and keeps the
+                # response body out of it; scrub it anyway before it is persisted.
+                logger.warning(
+                    "IGDB lookup failed for PSN title %s: %s",
+                    name,
+                    exception_summary(e),
+                )
+                detail = f"{Sources.IGDB.label} error: {_safe_message(e)}"
+                self.warnings.append(f"{name} ({title_id}): {detail}")
+                self._record_failure(f"{name}: {detail}")
+                self.provider_failures += 1
+                return
+            except SoftTimeLimitExceeded:
+                # Let the import loop stop early instead of recording every
+                # remaining title as a failed lookup.
+                raise
+            except Exception as e:
+                # An unexpected exception's message is not written for display: it
+                # can carry the request URL, the response body, or the credentials
+                # sent with it, and the first one seen ends up on the account row.
+                logger.exception(
+                    "Failed to process PSN title %s (%s)",
+                    name,
+                    title_id,
+                )
+                detail = exception_summary(e)
+                self.warnings.append(f"{name} ({title_id}): {detail}")
+                self._record_failure(f"{name}: {detail}")
+                return
+
+            if not igdb_game:
+                external_references.save_observation(
+                    self.user,
+                    "psn",
+                    external_references.psn_source_account(self.account),
+                    "psn_title_id",
+                    title_id,
+                    MediaTypes.GAME.value,
+                    matched_item=None,
+                    metadata={"title": name},
+                    needs_review=True,
+                )
+                logger.debug(
+                    "Skipping PSN title %s (titleId: %s) - no IGDB match found",
+                    name,
+                    title_id,
+                )
+                self.warnings.append(
+                    f"{name} ({title_id}): Couldn't find a match in {Sources.IGDB.label}",
+                )
+                return
+
+            if (
+                reference is not None
+                and reference.review_status
+                == ExternalReferenceReviewStatus.NEEDS_REVIEW.value
+            ):
+                reference.delete()
 
         media_id = str(igdb_game["media_id"])
         aggregate = aggregated.setdefault(

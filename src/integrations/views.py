@@ -27,6 +27,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.translation import gettext
 from django.views.decorators.http import (
     require_GET,
@@ -43,6 +44,7 @@ from app.services import metadata_resolution
 from integrations import (
     arr_library,
     exports,
+    external_references,
     gpodder_api,
     koito_api,
     lastfm_api,
@@ -5128,6 +5130,88 @@ def match_fix(request, item_id):
 
 
 @login_required
+def match_reference_map(request, reference_id):
+    """Search IGDB and pin one unmatched game reference to an IGDB title."""
+    reference = get_object_or_404(
+        ExternalReference.objects.select_related("corrected_item"),
+        pk=reference_id,
+        user=request.user,
+        media_type=MediaTypes.GAME.value,
+    )
+    reference_title = (reference.metadata or {}).get("title") or reference.external_identity
+    query = (
+        request.POST.get("q") if request.method == "POST" else request.GET.get("q")
+    ) or ""
+    query = query.strip()
+    back_url = (
+        f"{reverse('provider_detail', args=[reference.integration])}?tab=activity"
+        if reference.integration == "psn"
+        else reverse("integrations")
+    )
+    candidates = []
+    if query:
+        try:
+            candidates = services.search(
+                MediaTypes.GAME.value,
+                query,
+                1,
+                source=Sources.IGDB.value,
+                user=request.user,
+            ).get("results", [])
+        except services.ProviderAPIError as error:
+            messages.error(
+                request,
+                gettext("Could not search %(provider)s: %(error)s")
+                % {"provider": Sources.IGDB.label, "error": error},
+            )
+
+    candidate_rows = _match_candidate_rows(candidates)
+    if request.method == "POST":
+        chosen = next(
+            (
+                row
+                for row in candidate_rows
+                if row["media_id"] == request.POST.get("destination_media_id")
+            ),
+            None,
+        )
+        destination = (
+            _match_destination_from_result(
+                chosen["result"],
+                MediaTypes.GAME.value,
+                Sources.IGDB.value,
+            )
+            if chosen
+            else None
+        )
+        if destination is None:
+            messages.error(request, gettext("Choose a valid game match."))
+        else:
+            external_references.save_correction(
+                [reference.pk],
+                user=request.user,
+                destination=destination,
+                note=request.POST.get("note", ""),
+            )
+            messages.success(
+                request,
+                gettext("Mapped to %(title)s. Future syncs will use this match.")
+                % {"title": destination.title},
+            )
+            return redirect(back_url)
+
+    context = {
+        "reference": reference,
+        "reference_title": reference_title,
+        "query": query,
+        "candidates": candidate_rows,
+        "provider_label": Sources.IGDB.label,
+        "back_url": back_url,
+    }
+    return render(request, "integrations/match_reference_map.html", context)
+
+
+@login_required
 @require_POST
 def match_reference_status(request, reference_id, status):
     """Ignore or restore one user-scoped external reference."""
@@ -5141,7 +5225,11 @@ def match_reference_status(request, reference_id, status):
         reference.save(update_fields=["review_status", "updated_at"])
         messages.success(request, "Future imports will ignore this source identity.")
     elif status == "remove":
-        reference.review_status = ExternalReferenceReviewStatus.RESOLVED.value
+        reference.review_status = (
+            ExternalReferenceReviewStatus.NEEDS_REVIEW.value
+            if reference.matched_item is None
+            else ExternalReferenceReviewStatus.RESOLVED.value
+        )
         reference.corrected_item = None
         reference.episode_mapping = {}
         reference.decision_note = ""
@@ -5157,6 +5245,13 @@ def match_reference_status(request, reference_id, status):
         messages.success(request, "The saved correction was removed.")
     else:
         messages.error(request, "Unknown match decision.")
+    next_url = request.POST.get("next", "")
+    if next_url and url_has_allowed_host_and_scheme(
+        next_url,
+        allowed_hosts={request.get_host()},
+        require_https=request.is_secure(),
+    ):
+        return redirect(next_url)
     return redirect("integrations")
 
 

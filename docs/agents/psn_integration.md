@@ -59,6 +59,17 @@ line that shows the user's Repeats or Sessions style (`User.game_logging_style`)
 short tooltip (`users/components/info_tip.html`). Xbox and Steam should include the same
 component when they move onto `PlaytimeSnapshot`, so every game source reads the same way.
 
+## Unmatched titles
+
+PSN only exposes `CUSA`/`PPSA` title IDs, which IGDB does not index, so matching uses name search.
+When a rebranded PSN title fails to match IGDB (for example `The Witcher 3: Wild Hunt — Remastered`
+or `Devil May Cry 5 Series`), `PSNImporter._process_title` records a `needs_review` game
+`ExternalReference` keyed by `(user, "psn", account_id, "psn_title_id", title_id)`. The user can
+map that title ID to any IGDB game (or ignore it) from the PSN Activity tab's **Matching review**
+section (or Expo's `MetadataReviewScreen`). Normal titles that match automatically do not create
+`ExternalReference` rows, and a stale `needs_review` row is removed if automatic matching later
+succeeds.
+
 ## The result message
 
 The task reports `created` (new rows), `skipped` (unchanged games) and `baseline` (games whose total was

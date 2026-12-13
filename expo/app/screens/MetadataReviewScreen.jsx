@@ -54,6 +54,8 @@ export default function MetadataReviewScreen({ params, onBack, navigate }) {
       onSearch={async (itemId, options) => candidatesFromPayload(await transport.candidates(itemId, options))}
       onPreview={async (itemId, options) => previewFromPayload(await transport.preview(itemId, options))}
       onApply={(itemId, preview, options) => transport.apply(itemId, preview, options)}
+      onMapSearch={async (referenceId, options) => candidatesFromPayload(await transport.referenceCandidates(referenceId, options))}
+      onMapApply={(referenceId, options) => transport.mapReference(referenceId, options)}
       initialItem={params?.item} />
   </SettingsSurface>;
 }

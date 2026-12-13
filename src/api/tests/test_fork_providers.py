@@ -533,6 +533,83 @@ class MetadataReviewTests(FloppyApiTestCase):
         self.assertEqual(response.status_code, HTTP.NOT_FOUND)
 
     @patch("app.providers.services.search")
+    def test_game_reference_candidates_and_map(self, search):
+        search.return_value = {
+            "results": [
+                {"media_id": 1942, "title": "The Witcher 3: Wild Hunt", "year": 2015, "image": ""},
+            ],
+        }
+        reference = ExternalReference.objects.create(
+            user=self.user1,
+            integration="psn",
+            source_account="1234",
+            external_namespace="psn_title_id",
+            external_identity="CUSA01439_00",
+            media_type="game",
+            metadata={"title": "The Witcher 3: Wild Hunt — Remastered"},
+            review_status=ExternalReferenceReviewStatus.NEEDS_REVIEW.value,
+        )
+        other_ref = ExternalReference.objects.create(
+            user=self.user2,
+            integration="psn",
+            source_account="9999",
+            external_namespace="psn_title_id",
+            external_identity="CUSA01439_00",
+            media_type="game",
+            review_status=ExternalReferenceReviewStatus.NEEDS_REVIEW.value,
+        )
+        movie_ref = ExternalReference.objects.create(
+            user=self.user1,
+            integration="plex",
+            external_namespace="plex",
+            external_identity="rk-11",
+            media_type="movie",
+            review_status=ExternalReferenceReviewStatus.NEEDS_REVIEW.value,
+        )
+
+        candidates = self.call_api(
+            "get",
+            "api_metadata_review_reference_candidates",
+            headers=self.auth_headers,
+            args=(reference.pk,),
+            params={"q": "Witcher 3"},
+        )
+        self.assertEqual(candidates.status_code, HTTP.OK)
+        self.assertEqual([row["media_id"] for row in candidates.json()["candidates"]], ["1942"])
+
+        mapped = self.call_api(
+            "post",
+            "api_metadata_review_reference_map",
+            headers=self.auth_headers,
+            args=(reference.pk,),
+            payload={"q": "Witcher 3", "destination_media_id": "1942"},
+        )
+        self.assertEqual(mapped.status_code, HTTP.OK)
+        self.assertEqual(mapped.json()["reference"]["corrected"]["media_id"], "1942")
+        reference.refresh_from_db()
+        self.assertEqual(reference.review_status, ExternalReferenceReviewStatus.CORRECTED.value)
+        self.assertEqual(reference.corrected_item.media_id, "1942")
+
+        bad = self.call_api(
+            "post",
+            "api_metadata_review_reference_map",
+            headers=self.auth_headers,
+            args=(reference.pk,),
+            payload={"q": "Witcher 3", "destination_media_id": "999999"},
+        )
+        self.assertEqual(bad.status_code, HTTP.BAD_REQUEST)
+
+        for disallowed in (other_ref, movie_ref):
+            res = self.call_api(
+                "get",
+                "api_metadata_review_reference_candidates",
+                headers=self.auth_headers,
+                args=(disallowed.pk,),
+                params={"q": "Witcher 3"},
+            )
+            self.assertEqual(res.status_code, HTTP.NOT_FOUND)
+
+    @patch("app.providers.services.search")
     def test_candidates_search_and_empty_query(self, search):
         search.return_value = {"results": [{"media_id": 5, "title": "Found", "year": 2001}, {"title": "no id"}]}
         item = self.items_by_type["movie"][0]
