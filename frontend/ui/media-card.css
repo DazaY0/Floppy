@@ -26,3 +26,106 @@ div[data-testid="collection-grid"] > div[data-testid="collection-grid-item"] {
   width: auto;
   min-width: 0;
 }
+
+/* Touch devices and mobile viewports (< 768px) open cards directly on single tap without
+   revealing the hover quick-action overlay or shifting the title/subtitle layout under the tap.
+   Desktop fine-pointer hover (>= 768px) is preserved unchanged, and custom-list order editing
+   stays interactive on touch/mobile. */
+@media (pointer: coarse), (max-width: 767.98px) {
+  .media-card-overlay:not(.media-card-overlay--editing) {
+    display: none !important;
+  }
+
+  .media-card-overlay.media-card-overlay--editing {
+    display: flex !important;
+    opacity: 1 !important;
+    pointer-events: auto !important;
+  }
+
+  .search-result-card:hover .media-card-title-row,
+  .search-result-card-square:hover .media-card-title-row {
+    max-height: calc(var(--card-title-rest-lines, 1) * var(--card-title-line));
+  }
+
+  /* Match the title anchor's hit box to its visible single line on mobile/touch
+     (desktop keeps 3 lines for smooth hover expansion). */
+  .search-result-card:not(.media-card-title-wrap):not(.media-card-title-multiline) .media-card-title,
+  .search-result-card-square:not(.media-card-title-wrap):not(.media-card-title-multiline) .media-card-title {
+    -webkit-line-clamp: 1;
+    line-clamp: 1;
+  }
+
+  .search-result-card:hover .media-card-title[title],
+  .search-result-card-square:hover .media-card-title[title],
+  .search-result-card:hover .media-card-title[title]:hover,
+  .search-result-card-square:hover .media-card-title[title]:hover {
+    color: transparent;
+  }
+
+  .search-result-card:hover .media-card-title[title]::before,
+  .search-result-card-square:hover .media-card-title[title]::before {
+    opacity: 1;
+  }
+
+  .search-result-card:hover:not(.media-card-subtitle-always) .media-card-year,
+  .search-result-card-square:hover:not(.media-card-subtitle-always) .media-card-year {
+    max-height: 0;
+    margin-top: 0;
+    opacity: 0;
+  }
+
+  .search-result-card.media-card-title-wrap:hover .media-card-title[title],
+  .search-result-card-square.media-card-title-wrap:hover .media-card-title[title],
+  .search-result-card.media-card-title-clip:hover .media-card-title[title],
+  .search-result-card-square.media-card-title-clip:hover .media-card-title[title],
+  .search-result-card.media-card-title-multiline:hover .media-card-title[title],
+  .search-result-card-square.media-card-title-multiline:hover .media-card-title[title] {
+    color: #fff;
+  }
+}
+
+/* Mobile top-right rating badge: hidden on desktop (inline title-row rating stays active there). */
+.media-card-mobile-rating {
+  display: none;
+}
+
+@media (max-width: 767.98px) {
+  .media-card-mobile-rating {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.1875rem;
+    position: absolute;
+    top: 0.5rem;
+    right: 0.5rem;
+    z-index: 20;
+    height: 1.5rem;
+    padding: 0 0.375rem;
+    border-radius: 0.375rem;
+    background: rgb(17 24 39 / 90%);
+    color: #fde047;
+    font-size: 0.6875rem;
+    font-weight: 600;
+    line-height: 1rem;
+    box-shadow: 0 4px 6px -1px rgb(0 0 0 / 25%), 0 2px 4px -2px rgb(0 0 0 / 25%);
+    pointer-events: none;
+  }
+
+  .media-card-mobile-rating--stacked {
+    top: 2.25rem;
+  }
+
+  .media-card-inline-rating {
+    display: none !important;
+  }
+
+  .media-card-title-row > .media-card-title {
+    flex: 1 1 auto;
+  }
+
+  .search-result-card .media-card-title,
+  .search-result-card-square .media-card-title,
+  .search-result-card .media-card-title[title]::before,
+  .search-result-card-square .media-card-title[title]::before {
+    text-shadow: 0 1px 2px rgb(0 0 0 / 85%);
+  }
+}

@@ -2,13 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { shouldRevealMediaCardActions, shouldShowMediaCardCorner, shouldShowMediaCardLine } from '../../../frontend/ui/mediaCardBehavior.js';
 
-test('touch actions reveal before opening when the server preference allows them', () => {
+test('touch presses open cards directly without staging a reveal tap', () => {
   const actions = { clickable: false, items: [{ title: 'Edit tracking' }] };
-  assert.equal(shouldRevealMediaCardActions(actions, false), true);
+  assert.equal(shouldRevealMediaCardActions(actions, false), false);
   assert.equal(shouldRevealMediaCardActions(actions, true), false);
 });
 
-test('touch actions do not reveal when the server preference hides them', () => {
+test('touch actions also open directly when clickable is true', () => {
   const actions = { clickable: true, items: [{ title: 'Edit tracking' }] };
   assert.equal(shouldRevealMediaCardActions(actions, false), false);
 });

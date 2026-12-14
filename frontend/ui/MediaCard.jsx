@@ -135,6 +135,12 @@ function StatusChip({ chip, palette, labels }) {
 
 const CORNERS = { 'top-left': 'topLeft', 'top-right': 'topRight', 'bottom-left': 'bottomLeft', 'bottom-right': 'bottomRight' };
 
+function isTopRightCornerChip(chip) {
+  if (!chip) return false;
+  if (chip.position) return chip.position === 'top-right';
+  return chip.kind !== 'local-only' && chip.kind !== 'runtime' && chip.kind !== 'collected';
+}
+
 // `chip.position` places any chip in a corner; `chip.icon` draws an icon beside or instead of its
 // text; `chip.action` makes it a button that runs that action (a watch toggle, for instance).
 function CornerChip({ chip, palette, labels, onOpenLink, onAction, compact }) {
@@ -282,7 +288,7 @@ function AltTitle({ label, open, onPress, palette }) {
   </Pressable>;
 }
 
-function CardMetadata({ model, palette, labels, onOpen, onOpenLink, onLongPress, onRate, renderRating, readOnly, altOpen, setAltOpen, revealed = true }) {
+function CardMetadata({ model, palette, labels, onOpen, onOpenLink, onLongPress, onRate, renderRating, readOnly, altOpen, setAltOpen, revealed = true, showInlineRating = true }) {
   const lines = model.lines?.map((line, index) => shouldShowMediaCardLine(model, line, revealed)
     ? <Line key={index} line={line} palette={palette} /> : null);
   // Artwork-only cards (a calendar cell) carry the title as an accessible label instead.
@@ -293,11 +299,11 @@ function CardMetadata({ model, palette, labels, onOpen, onOpenLink, onLongPress,
       <Title model={model} palette={palette} onOpen={onOpen} onOpenLink={onOpenLink} onLongPress={onLongPress} />
       {model.altTitle ? <AltTitle label={labels.altTitle} open={altOpen}
         onPress={() => setAltOpen(current => !current)} palette={palette} /> : null}
-      {model.scoreText != null ? <View style={styles.score}>
+      {showInlineRating && model.scoreText != null ? <View style={styles.score}>
         <Star color={palette.star} />
         <Text style={[styles.ratingValue, { color: palette.star }]}>{model.scoreText}</Text>
       </View> : null}
-      <Rating model={model} palette={palette} labels={labels} renderRating={renderRating} onRate={onRate} readOnly={readOnly} />
+      {showInlineRating ? <Rating model={model} palette={palette} labels={labels} renderRating={renderRating} onRate={onRate} readOnly={readOnly} /> : null}
     </View>
     {altOpen && model.altTitle ? <Text style={[styles.altText, { color: palette.textMuted }]}>{model.altTitle}</Text> : null}
     {model.subtitleAbove ? null : lines}
@@ -421,6 +427,18 @@ const MediaCardBody = React.memo(function MediaCardBody({
     </View>;
   }
 
+  const visibleCornerChips = (model.cornerChips || []).filter(chip => shouldShowMediaCardCorner(model, chip, isRevealed));
+  const hasTopRightChip = visibleCornerChips.some(isTopRightCornerChip);
+  const cornerRatingText = model.density === 'compact'
+    ? null
+    : model.scoreText != null && String(model.scoreText) !== ''
+      ? String(model.scoreText)
+      : model.rating?.label != null && String(model.rating.label) !== ''
+        ? String(model.rating.label)
+        : model.rating?.value != null
+          ? String(model.rating.value)
+          : null;
+
   return <View ref={cardRef} style={[styles.card, {
     width,
     backgroundColor: colors.card,
@@ -440,9 +458,16 @@ const MediaCardBody = React.memo(function MediaCardBody({
         {model.statusChip?.kind === 'media-type'
           ? <MediaTypeChip chip={model.statusChip} palette={colors} />
           : <StatusChip chip={model.statusChip} palette={colors} labels={copy} />}
-        {model.cornerChips?.filter(chip => shouldShowMediaCardCorner(model, chip, isRevealed)).map((chip, index) => <CornerChip key={`${chip.kind}-${index}`}
+        {visibleCornerChips.map((chip, index) => <CornerChip key={`${chip.kind}-${index}`}
           chip={chip} palette={colors} labels={copy} onOpenLink={gatedOpenLink} onAction={onAction}
           compact={typeof width === 'number' && width <= 120} />)}
+        {cornerRatingText != null ? <View pointerEvents="none" accessible
+          accessibilityLabel={`${copy.rate}: ${cornerRatingText}`}
+          style={[styles.cornerRating, hasTopRightChip ? styles.topRightStacked : styles.topRight,
+            { backgroundColor: colors.chipBackground }]}>
+          <Star color={colors.star} />
+          <Text style={[styles.ratingValue, { color: colors.star }]}>{cornerRatingText}</Text>
+        </View> : null}
         <ProgressBar bar={model.progressBar} palette={colors} />
       </View>
       {model.density === 'compact' ? null : <View style={styles.bodyStack}>
@@ -450,7 +475,7 @@ const MediaCardBody = React.memo(function MediaCardBody({
         <View style={styles.body}>
           <CardMetadata model={model} palette={colors} labels={copy} onOpen={gatedOpen}
             onOpenLink={gatedOpenLink} onLongPress={onLongPress ? longPress : undefined} onRate={onRate} renderRating={renderRating} readOnly={readOnly}
-            altOpen={altOpen} setAltOpen={setAltOpen} revealed={isRevealed} />
+            altOpen={altOpen} setAltOpen={setAltOpen} revealed={isRevealed} showInlineRating={false} />
         </View>
       </View>}
       {shownActions && !activeSelection?.active ? <MediaCardActions actions={shownActions}
@@ -537,10 +562,13 @@ const styles = StyleSheet.create({
   mediaChipText: { fontSize: 9, fontWeight: '700', letterSpacing: 0.4, textTransform: 'uppercase' },
   cornerChip: { position: 'absolute', height: 24, justifyContent: 'center', borderRadius: 6,
     paddingHorizontal: 8, paddingVertical: 0, zIndex: 10, maxWidth: '90%' },
+  cornerRating: { position: 'absolute', height: 24, flexDirection: 'row', alignItems: 'center',
+    gap: 3, borderRadius: 6, paddingHorizontal: 6, zIndex: 10 },
   cornerText: { fontSize: 11, fontWeight: '600', lineHeight: 16 },
   cornerChipRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   topLeft: { top: 8, left: 8 },
   topRight: { top: 8, right: 8 },
+  topRightStacked: { top: 36, right: 8 },
   bottomRight: { bottom: 9, right: 6 },
   bottomLeft: { bottom: 9, left: 6 },
   progressTrack: { position: 'absolute', left: 0, right: 0, bottom: 0, height: 3, zIndex: 20 },

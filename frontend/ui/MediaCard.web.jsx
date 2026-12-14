@@ -135,6 +135,13 @@ function NextEpisodeChip({ chip, labels }) {
 
 const chipCorners = { 'top-left': 'top-2 left-2', 'top-right': 'top-2 right-2', 'bottom-left': 'bottom-2 left-2', 'bottom-right': 'bottom-2 right-2' };
 
+function isTopRightCornerChip(chip) {
+  if (!chip) return false;
+  if (chip.kind === 'next-episode' || chip.kind === 'queue' || chip.kind === 'runtime-top') return true;
+  if (chip.kind === 'text') return !chip.position || chip.position === 'top-right';
+  return false;
+}
+
 function CornerChip({ chip, labels }) {
   if (chip.kind === 'text') {
     // An icon chip sits above the card's text and scrim (z-20); with no text it is the round badge.
@@ -354,13 +361,15 @@ function CardOverlay({ actions, host, revealed, labels, onAction }) {
       .finally(() => indicator?.classList.remove('htmx-request'));
   }
 
-  return <div className={`media-card-overlay absolute inset-0 flex items-center justify-center transition-opacity duration-200 ease-in-out${actions.clickable ? ' pointer-coarse:hidden' : ''}${revealed ? ' opacity-100 pointer-events-auto media-card-overlay-revealed' : ' opacity-0 pointer-events-none'}`}>
+  const orderEditing = Boolean(editing && actions.ordering);
+
+  return <div className={`media-card-overlay absolute inset-0 flex items-center justify-center transition-opacity duration-200 ease-in-out${orderEditing ? ' media-card-overlay--editing opacity-100 pointer-events-auto media-card-overlay-revealed' : ` pointer-coarse:hidden${revealed ? ' opacity-100 pointer-events-auto media-card-overlay-revealed' : ' opacity-0 pointer-events-none'}`}`}>
     {/* The darkening is a filter on the poster (input.css), not a layer here: a black layer clipped to the rounded corners lets the bright poster show at the anti-aliased edge. */}
     <a href={actions.href} {...(actions.external ? { target: '_blank', rel: 'noopener noreferrer' } : {})} className="absolute inset-0 z-0" />
-    {!editing && <div className="relative z-10 flex w-full max-w-full flex-wrap items-center justify-center gap-2.5 px-2">
-      {actions.items.map((action, index) => action.kind === 'pin' ? <PinButton key={index} action={action} /> : action.kind === 'link'
-        ? <a key={index} href={action.href} {...(actions.external ? { target: '_blank', rel: 'noopener noreferrer' } : {})} title={action.title} className={actionClass(action.tone)}><Icon spec={action.icon} className="w-4 h-4" /></a>
-        : <button key={index} type="button" title={action.title} className={actionClass(action.tone)} onClick={() => run(action)}>
+    {!editing && <div className="relative z-10 flex w-full max-w-full flex-wrap items-center justify-center gap-2.5 px-2 pointer-events-none">
+      {actions.items.map((action, index) => action.kind === 'pin' ? <span key={index} className="pointer-events-auto"><PinButton action={action} /></span> : action.kind === 'link'
+        ? <a key={index} href={action.href} {...(actions.external ? { target: '_blank', rel: 'noopener noreferrer' } : {})} title={action.title} className={`${actionClass(action.tone)} pointer-events-auto`}><Icon spec={action.icon} className="w-4 h-4" /></a>
+        : <button key={index} type="button" title={action.title} className={`${actionClass(action.tone)} pointer-events-auto`} onClick={() => run(action)}>
           <Icon spec={action.icon} className="w-4 h-4" /></button>)}
     </div>}
     {editing && actions.ordering && <div className="relative z-10 flex flex-col items-center gap-2">
@@ -396,49 +405,10 @@ function useLazyCover(ref, art) {
   return src;
 }
 
-// Touch screens show the hover buttons on the first tap, and follow the link on the second.
-function useTapToReveal(cardRef, host, enabled, selecting, clickable) {
-  const [revealed, setRevealed] = useState(false);
-  const state = useRef({ revealed: false, selecting: false });
-  state.current = { revealed, selecting };
-  useEffect(() => {
-    const element = cardRef?.current ?? host?.current ?? host;
-    const card = element?.closest?.('.media-card');
-    // "Hide actions on touch devices" (clickable_media_cards): a tap opens the card directly.
-    if (!card || !enabled || clickable) return undefined;
-    const onClick = (event) => {
-      const { revealed: open, selecting: busy } = state.current;
-      if (open) {
-        if (event.target.closest('button, a, input, select, textarea')) return;
-        const link = card.querySelector('.media-card-overlay a[href]') || card.querySelector('a.media-card-title[href]');
-        if (link) { event.preventDefault(); event.stopPropagation(); link.click(); }
-        return;
-      }
-      if (!window.matchMedia('(pointer: coarse)').matches || card.classList.contains('media-card-hide-overlay') || busy) return;
-      event.preventDefault();
-      event.stopPropagation();
-      setRevealed(true);
-      window.dispatchEvent(new CustomEvent('media-card-revealed', { detail: card }));
-    };
-    const onOther = (event) => { if (event.detail !== card) setRevealed(false); };
-    // A popup the card opened lives outside it; using it must not hide the buttons again.
-    const onOutside = (event) => {
-      if (state.current.revealed && !card.contains(event.target) && !event.target.closest?.('[data-floppy-modal]')) setRevealed(false);
-    };
-    card.addEventListener('click', onClick, true);
-    window.addEventListener('media-card-revealed', onOther);
-    window.addEventListener('click', onOutside);
-    return () => {
-      card.removeEventListener('click', onClick, true);
-      window.removeEventListener('media-card-revealed', onOther);
-      window.removeEventListener('click', onOutside);
-    };
-  }, [cardRef, host, enabled, clickable]);
-  useEffect(() => {
-    const element = cardRef?.current ?? host?.current ?? host;
-    element?.closest?.('.media-card')?.classList.toggle('media-card-revealed', revealed);
-  }, [cardRef, host, revealed]);
-  return revealed;
+// Touch cards open directly on the first tap without revealing the hover quick-action overlay.
+// Desktop fine-pointer hover is driven purely by CSS (.media-card:hover .media-card-overlay).
+function useTapToReveal() {
+  return false;
 }
 
 // At rest the grid card shows its title on one line. CSS can only cut that line
@@ -545,7 +515,7 @@ const smallStar = (className) => <svg className={className} viewBox="0 0 24 24" 
   <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" /></svg>;
 
 // The rating in the title row: a button that opens the shared star row, or read-only text.
-function CardRating({ rating, csrfToken, editable, onRate }) {
+function CardRating({ rating, csrfToken, editable, onRate, onLocalScoreChange }) {
   const [value, setValue] = useState(rating.value);
   const [label, setLabel] = useState(rating.label);
   const [open, setOpen] = useState(false);
@@ -579,9 +549,11 @@ function CardRating({ rating, csrfToken, editable, onRate }) {
     };
   }, [open]);
   function onSelect(score) {
+    const nextLabel = score === null ? null : String(score);
     setValue(score);
-    setLabel(score === null ? null : String(score));
+    setLabel(nextLabel);
     setOpen(false);
+    onLocalScoreChange?.(nextLabel);
     if (onRate) onRate(score);
     else window.htmx?.ajax('POST', rating.rateUrl, {
       swap: 'none', headers: { 'X-CSRFToken': csrfToken }, values: { score: score ?? value, toggle: true },
@@ -642,8 +614,12 @@ export const MediaCard = React.memo(function MediaCard({
   const restTitle = useRestTitle(titleRef, model.title, grid && !model.wrapTitle);
   const visualRef = useRef(null);
   useBodyHeight(cardRef, variant === 'grid-square', visualRef);
-  const revealed = useTapToReveal(cardRef, host, !!shownActions, !!selection?.active, !!shownActions?.clickable);
+  const revealed = useTapToReveal();
   const live = useLiveCard(model);
+  const [localRatingLabel, setLocalRatingLabel] = useState(undefined);
+  useEffect(() => {
+    setLocalRatingLabel(undefined);
+  }, [model.cardKey, model.rating?.value, model.rating?.label, live]);
   const coverSrc = useLazyCover(visualRef, model.image);
   const [quick, setQuick] = useState(model.quickStatus);
   const [quickOpen, setQuickOpen] = useState(false);
@@ -679,6 +655,22 @@ export const MediaCard = React.memo(function MediaCard({
   const aspectStyle = model.aspectRatio ? { aspectRatio: Number(model.aspectRatio) } : undefined;
   const bar = model.progressBar;
   const lineNodes = (model.lines || []).map((line, index) => <Line key={index} line={line} />);
+  const rawRating = model.ratingId
+    ? (live?.rating !== undefined && live ? (live.rating || null) : model.rating)
+    : null;
+  const cardRating = rawRating && live
+    ? { ...rawRating, rateUrl: rawRating.rateUrl || model.rating?.rateUrl }
+    : rawRating;
+  const cornerRatingText = model.scoreText != null && String(model.scoreText) !== ''
+    ? String(model.scoreText)
+    : localRatingLabel !== undefined
+      ? localRatingLabel
+      : cardRating?.label != null && String(cardRating.label) !== ''
+        ? String(cardRating.label)
+        : cardRating?.value != null
+          ? String(cardRating.value)
+          : null;
+  const hasTopRightChip = (model.cornerChips || []).some(isTopRightCornerChip);
   const card = <>
     <div ref={visualRef} className={`media-card-visual relative${quickActive || quickOpen ? ' media-quick-status-active' : ''}`}>
       {model.recommend ? <div className="cursor-pointer">{art.src ? <img decoding="sync" loading="lazy" alt={model.title}
@@ -721,6 +713,12 @@ export const MediaCard = React.memo(function MediaCard({
             return chip && <CardStatusChip chip={chip} />;
           })()}</div>}</div>
       {(model.cornerChips || []).map((chip) => <CornerChip key={chip.kind} chip={chip} labels={copy} />)}
+      {cornerRatingText != null && <span
+        className={`media-card-mobile-rating${hasTopRightChip ? ' media-card-mobile-rating--stacked' : ''}`}
+        data-mobile-rating="" aria-label={`${copy.rate}: ${cornerRatingText}`}>
+        {smallStar('w-3 h-3 text-yellow-400 fill-current')}
+        <span>{cornerRatingText}</span>
+      </span>}
       {bar && <div className={`media-card-progress-bar absolute bottom-0 left-0 right-0 h-1 bg-gray-900/60 z-20${bar.dormant ? ' media-card-progress-dormant' : ''}`}>
         <div className={`h-full ${bar.paused ? 'bg-indigo-500/40' : 'bg-indigo-500'} transition-[width] duration-300 ease-out`}
           style={{ width: `${bar.percent}%` }} />
@@ -745,16 +743,15 @@ export const MediaCard = React.memo(function MediaCard({
           } : undefined} {...(model.external ? { target: '_blank', rel: 'noopener noreferrer' } : {})} {...(model.boost ? { 'hx-boost': 'true' } : {})}
           className={`media-card-title text-sm font-semibold text-[var(--color-text)] ${model.publicView ? '' : 'hover:text-[var(--color-link)] '}transition duration-300 line-clamp-1 min-w-0`}>{model.title}</a>}
         {model.altTitle && <AltTitle text={model.altTitle} label={copy.altTitle} />}
-        {model.scoreText != null && <span className="flex items-center gap-1 text-xs text-yellow-300 shrink-0">
+        {model.scoreText != null && <span className="media-card-inline-rating flex items-center gap-1 text-xs text-yellow-300 shrink-0">
           <svg className="w-3 h-3 text-yellow-400 fill-current" viewBox="0 0 24 24" aria-hidden="true">
             <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
           </svg><span className="font-medium">{model.scoreText}</span></span>}
-        {model.ratingId && <span id={model.ratingId} data-react-owned="">{(() => {
-          const rating = live?.rating !== undefined && live ? (live.rating || null) : model.rating;
-          const cardRating = live ? { ...rating, rateUrl: rating?.rateUrl || model.rating?.rateUrl } : rating;
-          return cardRating && <CardRating rating={cardRating} csrfToken={model.csrfToken}
-            editable={!readOnly && model.ratingEditable} onRate={onRate} />;
-        })()}</span>}
+        {model.ratingId && <span id={model.ratingId} data-react-owned="" className="media-card-inline-rating">
+          {cardRating && <CardRating rating={cardRating} csrfToken={model.csrfToken}
+            editable={!readOnly && model.ratingEditable} onRate={onRate}
+            onLocalScoreChange={setLocalRatingLabel} />}
+        </span>}
       </div>
       {!model.subtitleAbove && lineNodes}
     </div>
