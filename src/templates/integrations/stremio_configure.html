@@ -5,7 +5,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Configure Floppy for Stremio</title>
-  <link rel="icon" href="{% static 'favicon/favicon-32x32.png' %}">
+  <link rel="icon" href="{% static 'favicon/favicon-32x32.png' %}{% get_static_file_mtime 'favicon/favicon-32x32.png' %}">
   <link rel="stylesheet" href="{% static 'css/main.css' %}{% get_static_file_mtime 'css/main.css' %}">
   <link rel="stylesheet" href="{% static 'ui/settings-islands.css' %}{% get_static_file_mtime 'ui/settings-islands.css' %}">
   <script type="module" src="{% static 'ui/settings-islands.js' %}{% get_static_file_mtime 'ui/settings-islands.js' %}"></script>

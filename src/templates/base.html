@@ -92,6 +92,9 @@
             // token, so htmx-driven POSTs don't depend on a native form's
             // hidden input surviving DOM insertion/serialization.
             event.detail.headers["X-CSRFToken"] = getCookie("csrftoken");
+            if (!event.detail.boosted && document.querySelector("[data-detail-modal-surface]")) {
+              event.detail.headers["X-Floppy-Detail-Modal"] = "1";
+            }
 
             const path = event.detail && event.detail.path ? event.detail.path : "";
             const needsModalCacheBust = (
@@ -135,16 +138,16 @@
 
     <link rel="apple-touch-icon"
           sizes="180x180"
-          href="{% static "favicon/apple-touch-icon.png" %}">
+          href="{% static 'favicon/apple-touch-icon.png' %}{% get_static_file_mtime 'favicon/apple-touch-icon.png' %}">
     <link rel="icon"
           type="image/png"
           sizes="32x32"
-          href="{% static "favicon/favicon-32x32.png" %}">
+          href="{% static 'favicon/favicon-32x32.png' %}{% get_static_file_mtime 'favicon/favicon-32x32.png' %}">
     <link rel="icon"
           type="image/png"
           sizes="16x16"
-          href="{% static "favicon/favicon-16x16.png" %}">
-    <link rel="manifest" href="{% static "favicon/site.webmanifest" %}">
+          href="{% static 'favicon/favicon-16x16.png' %}{% get_static_file_mtime 'favicon/favicon-16x16.png' %}">
+    <link rel="manifest" href="{% static 'favicon/site.webmanifest' %}{% get_static_file_mtime 'favicon/site.webmanifest' %}">
     <script>
       // Capture the install prompt here, in the head, so it is not missed.
       // beforeinstallprompt can fire before any body script runs, and settings
@@ -175,7 +178,7 @@
         window.floppyPwa.announce();
       });
     </script>
-    <link rel="shortcut icon" href="{% static "favicon/favicon.ico" %}">
+    <link rel="shortcut icon" href="{% static 'favicon/favicon.ico' %}{% get_static_file_mtime 'favicon/favicon.ico' %}">
     <meta name="msapplication-TileColor" content="#181a1b">
     {% if user.is_authenticated and user.theme == 'light' %}
       <meta name="theme-color" content="#f8f9fa">
@@ -232,22 +235,23 @@
                  >
             {{ user.sidebar_pins|json_script:"sidebar-pins-data" }}
             {% sidebar_react media_type as sidebar %}{% if sidebar.props %}{{ sidebar.props|json_script:sidebar.id }}{% endif %}<div data-sidebar-root data-props-id="{{ sidebar.id }}">
-            <div class="h-16 border-b border-[var(--color-border)] flex items-center px-6">
+            <div class="h-16 border-b border-[var(--color-border)] flex items-center px-4">
               <h1 class="flex items-center">
                 {% if user.is_authenticated and user.logo_style == 'monochrome' %}
-                  <img src="{% static 'img/floppy-logo-white.png' %}"
+                  <img src="{% static 'img/floppy-logo-white.png' %}{% get_static_file_mtime 'img/floppy-logo-white.png' %}"
                        alt="Floppy"
-                       width="158"
-                       height="48"
-                       class="h-9 w-[158px] object-cover object-center">
+                       width="176"
+                       height="54"
+                       class="object-contain object-center"
+                       style="height: 54px; width: auto;">
                 {% else %}
-                  <img src="{% static 'img/floppy-logo.png' %}"
-                       srcset="{% static 'img/floppy-logo.png' %} 1x,
-                               {% static 'img/floppy-logo@2x.png' %} 2x"
+                  <img src="{% static 'img/floppy-logo.png' %}{% get_static_file_mtime 'img/floppy-logo.png' %}"
+                       srcset="{% static 'img/floppy-logo.png' %}{% get_static_file_mtime 'img/floppy-logo.png' %} 1x,
+                               {% static 'img/floppy-logo@2x.png' %}{% get_static_file_mtime 'img/floppy-logo@2x.png' %} 2x"
                        alt="Floppy"
-                       width="158"
-                       height="48"
-                       class="h-9 w-auto">
+                       width="176"
+                       height="54"
+                       style="height: 54px; width: auto;">
                 {% endif %}
               </h1>
             </div>
@@ -594,7 +598,7 @@
     {% endif %}
 
     <div id="htmx-toast-outlet"
-         class="fixed top-24 right-0 left-0 lg:left-64 z-50 flex justify-center pointer-events-none"
+         class="fixed top-24 right-0 left-0 lg:left-64 z-[70] flex justify-center pointer-events-none"
          aria-live="polite"
          aria-atomic="true">
       <div class="w-full max-w-xl px-4 space-y-2 pointer-events-auto"></div>

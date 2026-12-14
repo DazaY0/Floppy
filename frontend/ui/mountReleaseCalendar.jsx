@@ -3,6 +3,7 @@ import { mountRoot } from '../settings/root';
 import { CalendarView } from '../pages/CalendarView';
 import { ReleaseCalendar } from './ReleaseCalendar';
 import { rootStyle } from './rootStyle.web';
+import { openDetailOrNavigate } from './detailModalNav.web';
 
 function post(url, csrf, fields) {
   return fetch(url, {
@@ -134,7 +135,10 @@ function Adapter({ props }) {
   }
 
   useEffect(() => {
-    const onPopState = () => loadMonth(window.location.href, false);
+    const onPopState = (event) => {
+      if (event?.state?.floppyDetailModal || event?.state?.floppyDetailOrigin) return;
+      loadMonth(window.location.href, false);
+    };
     window.addEventListener('popstate', onPopState);
     return () => { request.current?.abort(); window.removeEventListener('popstate', onPopState); };
   }, []);
@@ -151,9 +155,7 @@ function Adapter({ props }) {
   }
 
   function navigate(url) {
-    if (url) {
-      window.location.assign(url);
-    }
+    openDetailOrNavigate(url);
   }
 
   function menuAction({ key, value }) {

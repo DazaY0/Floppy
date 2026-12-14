@@ -6,6 +6,7 @@ import { HistoryFeed } from './HistoryFeed.web.jsx';
 import { HistoryView } from '../pages/HistoryView';
 import { openModal } from './ModalHost';
 import { rootStyle } from './rootStyle.web';
+import { openDetailOrNavigate } from './detailModalNav.web';
 import { saveHistoryAnchor, scrollToHistoryAnchor, takeHistoryAnchor } from './historyScrollAnchor.web';
 
 const canvas = document.createElement('canvas');
@@ -65,7 +66,7 @@ function readPalette() {
 }
 
 function assign(url) {
-  if (url) window.location.assign(url);
+  openDetailOrNavigate(url);
 }
 
 const MANAGED_QUERY_KEYS = [

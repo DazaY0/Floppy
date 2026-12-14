@@ -2595,10 +2595,9 @@ def _shell_logo(user):
         and user.is_authenticated
         and getattr(user, "logo_style", "") == "monochrome"
     )
+    logo_path = "img/floppy-logo-white.png" if mono else "img/floppy-logo.png"
     return {
-        "src": static(
-            "img/floppy-logo-white.png" if mono else "img/floppy-logo.png",
-        ),
+        "src": f"{static(logo_path)}{get_static_file_mtime(logo_path)}",
         "alt": "Floppy",
         "mono": mono,
     }

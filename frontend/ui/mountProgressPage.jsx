@@ -5,6 +5,7 @@ import { useProgressPage } from '../pages/useProgressPage';
 import { usePalette } from './ProgressDetailTheme.web';
 import { rootStyle } from './rootStyle.web';
 import { withBasePath } from './basePath.web';
+import { openDetailOrNavigate } from './detailModalNav.web';
 
 // Same-origin session request to /api/v1, the transport the native screen
 // supplies from its auth session.
@@ -18,7 +19,7 @@ function request(path, { query } = {}) {
 }
 
 function open(href) {
-  if (href) window.location.href = href;
+  openDetailOrNavigate(href);
 }
 
 function ProgressPageAdapter() {

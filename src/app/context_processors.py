@@ -30,6 +30,7 @@ def _update_banner_props(request, tag):
 def export_vars(request):
     """Export variables to templates."""
     tag = release_tag(settings.VERSION)
+    is_detail_modal = request.headers.get("X-Floppy-Detail-Modal") == "1"
     return {
         "REGISTRATION": settings.REGISTRATION,
         "REDIRECT_LOGIN_TO_SSO": settings.REDIRECT_LOGIN_TO_SSO,
@@ -40,6 +41,10 @@ def export_vars(request):
         "IS_FIRST_RUN": SimpleLazyObject(is_first_run),
         "RELEASE_TAG": tag,
         "UPDATE_BANNER_PROPS": _update_banner_props(request, tag),
+        "is_detail_modal": is_detail_modal,
+        "detail_base_template": (
+            "base_detail_modal.html" if is_detail_modal else "base.html"
+        ),
     }
 
 

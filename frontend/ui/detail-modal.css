@@ -1,0 +1,267 @@
+/* Reload-free Entry Detail Popup (desktop centered modal + mobile full-screen overlay). */
+
+.floppy-detail-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem;
+  background: rgb(0 0 0 / 68%);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+
+.floppy-detail-modal-surface {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(94vw, 76rem);
+  height: min(92dvh, 62rem);
+  max-height: 92dvh;
+  border-radius: 1rem;
+  border: 1px solid var(--color-border);
+  background: var(--color-page-bg);
+  color: var(--color-text);
+  box-shadow: 0 24px 64px rgb(0 0 0 / 55%);
+  overflow: hidden;
+  outline: none;
+}
+
+.floppy-detail-modal-header {
+  position: relative;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 3.25rem;
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-sidebar);
+  flex-shrink: 0;
+}
+
+.floppy-detail-modal-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  padding: 0 0.25rem;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--color-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.floppy-detail-modal-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  flex-shrink: 0;
+}
+
+.floppy-detail-modal-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  min-width: 2.25rem;
+  height: 2.25rem;
+  padding: 0 0.5rem;
+  border: 0;
+  border-radius: 0.5rem;
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: 0.875rem;
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+.floppy-detail-modal-btn:hover {
+  background: var(--color-hover-dim, rgb(255 255 255 / 8%));
+  color: var(--color-text);
+}
+
+.floppy-detail-modal-btn--root-back {
+  display: none;
+}
+
+.floppy-detail-modal-btn:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+}
+
+.floppy-detail-modal-body {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: clip;
+  background: var(--color-page-bg);
+  -webkit-overflow-scrolling: touch;
+}
+
+.floppy-detail-modal-content {
+  position: relative;
+  width: 100%;
+  margin: 0 auto;
+  padding: 1.5rem 2rem 3rem;
+}
+
+.floppy-detail-modal-loading {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+  padding: 1.5rem 2rem 3rem;
+}
+
+.floppy-detail-modal-loading-top {
+  display: flex;
+  gap: 1.5rem;
+  align-items: flex-start;
+}
+
+.floppy-detail-modal-skeleton {
+  border-radius: 0.75rem;
+  background: var(--color-surface);
+  animation: floppy-detail-pulse 1.5s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+
+.floppy-detail-modal-skeleton--poster {
+  width: 15.625rem;
+  aspect-ratio: 2 / 3;
+  flex-shrink: 0;
+}
+
+.floppy-detail-modal-skeleton--meta {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.875rem;
+}
+
+.floppy-detail-modal-skeleton--title {
+  height: 2rem;
+  width: 55%;
+}
+
+.floppy-detail-modal-skeleton--line {
+  height: 1rem;
+  width: 85%;
+}
+
+.floppy-detail-modal-skeleton--line-short {
+  height: 1rem;
+  width: 45%;
+}
+
+.floppy-detail-modal-skeleton--block {
+  height: 14rem;
+  width: 100%;
+}
+
+@keyframes floppy-detail-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+
+.floppy-detail-modal-error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  padding: 4rem 1.5rem;
+  text-align: center;
+  color: var(--color-text-muted);
+}
+
+.floppy-detail-modal-error-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+
+.floppy-detail-modal-error-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.5rem 1rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--color-surface-border);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: 0.875rem;
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.floppy-detail-modal-error-btn:hover {
+  background: var(--color-surface-strong);
+}
+
+/* Mobile (< 768px): full-viewport edge-to-edge overlay layered over the previous page. */
+@media (max-width: 767.98px) {
+  .floppy-detail-modal-backdrop {
+    padding: 0;
+    background: var(--color-page-bg);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  .floppy-detail-modal-surface {
+    width: 100%;
+    height: 100dvh;
+    max-height: 100dvh;
+    border-radius: 0;
+    border: 0;
+    box-shadow: none;
+  }
+
+  .floppy-detail-modal-header {
+    padding-top: calc(0.5rem + var(--safe-top, env(safe-area-inset-top, 0px)));
+    padding-left: max(0.5rem, var(--safe-left, env(safe-area-inset-left, 0px)));
+    padding-right: max(0.5rem, var(--safe-right, env(safe-area-inset-right, 0px)));
+  }
+
+  .floppy-detail-modal-btn--root-back {
+    display: inline-flex;
+  }
+
+  .floppy-detail-modal-content {
+    padding-top: 1.5rem;
+    padding-bottom: max(2rem, var(--safe-bottom, env(safe-area-inset-bottom, 0px)));
+    padding-left: max(1rem, var(--safe-left, env(safe-area-inset-left, 0px)));
+    padding-right: max(1rem, var(--safe-right, env(safe-area-inset-right, 0px)));
+  }
+
+  .floppy-detail-modal-loading {
+    padding: 1.25rem 1rem 2rem;
+  }
+
+  .floppy-detail-modal-loading-top {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .floppy-detail-modal-skeleton--poster {
+    width: 40%;
+    max-width: 10rem;
+  }
+
+  /* Match the mobile hero line to the modal header height instead of the page topbar. */
+  .floppy-detail-modal-surface .detail-carousel-grid,
+  .floppy-detail-modal-surface .detail-flat-top {
+    --hero-line: calc(47dvh - 3.25rem - var(--safe-top, env(safe-area-inset-top, 0px)));
+  }
+}

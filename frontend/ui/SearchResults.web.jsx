@@ -7,6 +7,7 @@ import { RatingStars } from './RatingStars';
 import { useShelfCardWidth } from './shelfWidth.web';
 import { mergeSearchRowPage, onlineRowParams, searchRowUrl } from './searchRows';
 import { rootStyle } from './rootStyle.web';
+import { openDetailOrNavigate } from './detailModalNav.web';
 
 const canvas = document.createElement('canvas');
 canvas.width = canvas.height = 1;
@@ -61,8 +62,7 @@ function usePalette() {
 }
 
 function navigate(href) {
-  if (!href) return;
-  window.location.assign(href);
+  openDetailOrNavigate(href);
 }
 
 export function SearchResults({ props }) {

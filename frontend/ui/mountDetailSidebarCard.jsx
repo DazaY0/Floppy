@@ -6,6 +6,7 @@ import { CollectionGroup, CollectionRow, CollectionSectionHeading } from './Coll
 import { palette } from './mountCollectionCopyFields';
 import { DetailGenres, DetailMetadata, DetailStudios, DetailWatchProviders } from './DetailSecondary';
 import { detailSecondaryModel } from './detailSecondaryModel';
+import { openDetailOrNavigate } from './detailModalNav.web';
 
 // The legacy CSS hides promoted facts and the genre card once the hero carousel shows them.
 const CAROUSEL_ACTIVE = '.detail-carousel-grid:has(#detail-carousel-wrap:not(:empty))';
@@ -27,7 +28,7 @@ function useCarouselActive() {
 
 function openLink(href) {
   if (/^https?:\/\//i.test(href) && new URL(href).origin !== window.location.origin) window.open(href, '_blank', 'noopener');
-  else window.location.assign(href);
+  else openDetailOrNavigate(href);
 }
 
 function Card({ props }) {

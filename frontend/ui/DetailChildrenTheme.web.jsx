@@ -3,6 +3,7 @@ import { DetailChildren } from './DetailChildren';
 import { RatingStarIcon } from './RatingStarIcon.web';
 import { RatingStars } from './RatingStars';
 import { openModal } from './ModalHost';
+import { openDetailOrNavigate } from './detailModalNav.web';
 import { rootStyle } from './rootStyle.web';
 
 const canvas = document.createElement('canvas');
@@ -126,7 +127,7 @@ function Adapter({ host, props }) {
   }, []);
 
   function openChild(item) {
-    if (item?.href) window.location.assign(item.href);
+    if (item?.href) openDetailOrNavigate(item.href);
   }
 
   function openHistory(item) {

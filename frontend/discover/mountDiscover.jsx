@@ -3,6 +3,7 @@ import { mountRoot } from '../settings/root';
 import { Icon } from '../ui/Icon';
 import { RatingStarIcon } from '../ui/RatingStarIcon.web';
 import { RatingStars } from '../ui/RatingStars';
+import { openDetailOrNavigate } from '../ui/detailModalNav.web';
 import {
   DiscoverFeedback,
   DiscoverHidden,
@@ -32,7 +33,7 @@ const palette = {
 };
 
 function navigate(href) {
-  if (href) window.location.assign(href);
+  openDetailOrNavigate(href);
 }
 
 function renderActionIcon(action) {

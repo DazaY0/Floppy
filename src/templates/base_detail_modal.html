@@ -1,0 +1,8 @@
+<div data-detail-modal-document
+     data-detail-title="{% block title %}{% endblock title %}"
+     data-detail-url="{{ detail_return_url|default:request.get_full_path }}">
+  {% block content %}
+  {% endblock content %}
+  {% block js %}
+  {% endblock js %}
+</div>

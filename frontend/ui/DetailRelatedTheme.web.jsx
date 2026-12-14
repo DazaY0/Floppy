@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { DetailRelated } from './DetailRelated';
 import { Icon } from './Icon';
 import { openModal } from './ModalHost';
+import { openDetailOrNavigate } from './detailModalNav.web';
 import { rootStyle } from './rootStyle.web';
 
 const canvas = document.createElement('canvas');
@@ -102,7 +103,7 @@ const RELATED_CSS = `
 function runAction(model, action) {
   if (!action) return;
   if (action.kind === 'link') {
-    if (action.href) window.location.assign(action.href);
+    if (action.href) openDetailOrNavigate(action.href);
     return;
   }
   if (action.kind === 'post') {
@@ -150,8 +151,8 @@ function Adapter({ props }) {
       labels={props.labels}
       palette={palette}
       web
-      onOpen={model => { if (model?.href) window.location.assign(model.href); }}
-      onOpenLink={href => { if (href) window.location.assign(href); }}
+      onOpen={model => { if (model?.href) openDetailOrNavigate(model.href); }}
+      onOpenLink={href => { if (href) openDetailOrNavigate(href); }}
       onOpenExternal={url => { if (url) window.open(url, '_blank', 'noopener,noreferrer'); }}
       onAction={runAction}
       onRate={rate}

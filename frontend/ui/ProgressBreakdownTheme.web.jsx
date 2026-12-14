@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ProgressBreakdown } from './ProgressBreakdown';
 import { rootStyle } from './rootStyle.web';
+import { openDetailOrNavigate } from './detailModalNav.web';
 
 const canvas = document.createElement('canvas');
 canvas.width = canvas.height = 1;
@@ -73,7 +74,7 @@ function Adapter({ host, props }) {
   }, []);
 
   function open(url) {
-    if (url) window.location.assign(url);
+    openDetailOrNavigate(url);
   }
 
   return <ProgressBreakdown model={props.model}

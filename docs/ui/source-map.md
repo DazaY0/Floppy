@@ -263,7 +263,8 @@ PeopleScreen now consumes canonical credit card models with an opt-in hover meta
 
 Status: `Partial / coexisting`
 
-- `frontend/ui/ModalHost.web.jsx`, `frontend/ui/mountModalHost.jsx` (shared popup host, mounted once from `base.html`; the card hover buttons and the Add-to-lists buttons open it through `floppy-open-modal`; the Track body is still the server form, see the register; unmounting a host disposes the React islands inside it, so the Track dialog is not stranded when Escape closes the popup mid-load)
+- `frontend/ui/ModalHost.web.jsx`, `frontend/ui/mountModalHost.jsx`, `frontend/ui/detailModalNavigation.js`, `frontend/ui/detailModalNav.web.js`, `frontend/ui/detail-modal.css` (shared popup host, mounted once from `base.html`; hosts card Track/Add-to-lists popups via `floppy-open-modal` and the reload-free Entry Detail Modal via `floppy-open-detail` backed by `src/templates/base_detail_modal.html` and `X-Floppy-Detail-Modal: 1`; web-only navigation parity carve-out because Expo already runs an in-memory SPA stack; unmounting a host disposes the React islands inside it)
+- `src/templates/base_detail_modal.html` (minimal fragment base template used by `media_details.html`, `episode_details.html`, `comic_issue_details.html`, `person_detail.html`, and `studio_detail.html` when `X-Floppy-Detail-Modal: 1` is sent)
 - `frontend/ui/ListsFormView.jsx`
 - `frontend/ui/modal-forms.css`
 

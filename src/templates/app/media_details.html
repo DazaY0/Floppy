@@ -1,4 +1,4 @@
-{% extends "base.html" %}
+{% extends detail_base_template|default:"base.html" %}
 {% load i18n %}
 
 {% load app_tags %}
@@ -136,6 +136,7 @@
     </div>
   {% endif %}
 
+  {% if not is_detail_modal %}
   <script>
     (function() {
       // Reload when Safari's back/forward cache restores the page
@@ -162,4 +163,5 @@
       }
     })();
   </script>
+  {% endif %}
 {% endblock content %}

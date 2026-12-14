@@ -1,5 +1,6 @@
 """HTTP endpoint behind the Check-in button on a detail page."""
 
+import json
 import logging
 
 from django.core.cache import cache
@@ -93,6 +94,11 @@ def checkin_action(request, source, media_type, media_id):
         return HttpResponse(status=204)
     if media_type in INLINE_TYPES:
         return _render_checkin_state(request, source, media_type, media_id)
+    if request.headers.get("X-Floppy-Detail-Modal") == "1":
+        return HttpResponse(
+            status=204,
+            headers={"HX-Trigger": json.dumps({"floppyDetailModalReload": {}})},
+        )
     return HttpResponse(status=204, headers={"HX-Refresh": "true"})
 
 

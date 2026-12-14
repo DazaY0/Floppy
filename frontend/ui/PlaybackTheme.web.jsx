@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { CheckInState, PlaybackCard } from './PlaybackCard';
 import { rootStyle } from './rootStyle.web';
+import { openDetailOrNavigate } from './detailModalNav.web';
 
 const canvas = document.createElement('canvas');
 canvas.width = canvas.height = 1;
@@ -87,7 +88,7 @@ function Adapter({ props }) {
     model={props.model}
     labels={props.labels}
     palette={palette}
-    onOpenDetails={url => window.location.assign(url)}
+    onOpenDetails={url => openDetailOrNavigate(url)}
     onPause={props.control?.pause ? () => post(props.control.pause, 'pause') : undefined}
     onStop={props.control?.stop ? () => post(props.control.stop, 'stop') : undefined}
     onCancel={props.control?.cancel ? () => post(props.control.cancel, 'cancel') : undefined}

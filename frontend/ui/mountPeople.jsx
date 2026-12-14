@@ -8,6 +8,7 @@ import { shelfCardWidth } from './HomeShelves';
 import { rootStyle } from './rootStyle.web';
 import { createWebRequest } from './webRequest.web';
 import { useDeferredYoutubeWatch } from './useDeferredYoutubeWatch';
+import { openDetailOrNavigate } from './detailModalNav.web';
 
 const request = createWebRequest();
 
@@ -69,7 +70,7 @@ function openExternal(url) {
 }
 
 function openInternal(url) {
-  if (url) window.location.assign(url);
+  openDetailOrNavigate(url);
 }
 
 function readCollapsed(key) {
@@ -139,7 +140,7 @@ function Adapter({ props }) {
       people={props.people}
       title={props.title}
       palette={palette}
-      onOpen={person => window.location.assign(person.url)} />;
+      onOpen={person => openDetailOrNavigate(person.url)} />;
   }
 
   if (props.kind === 'cast') {

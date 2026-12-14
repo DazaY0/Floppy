@@ -16,6 +16,7 @@ from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import redirect, resolve_url
 from django.urls import reverse
 from django.utils import translation
+from django.utils.cache import patch_vary_headers
 
 from app import db_diagnostics, request_timing, stall_watchdog
 from app.db_retry import (
@@ -111,6 +112,9 @@ class NoStoreHtmlMiddleware:
 
         if request.path_info.startswith(("/static/", "/media/")):
             return response
+
+        if request.headers.get("X-Floppy-Detail-Modal") == "1":
+            patch_vary_headers(response, ("X-Floppy-Detail-Modal",))
 
         if response.has_header("Cache-Control"):
             return response

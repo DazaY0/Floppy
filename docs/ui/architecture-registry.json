@@ -4706,6 +4706,32 @@
         }
       }
     },
+    "frontend/ui/detailModalNavigation.js": {
+      "components": [
+        "normalizeBasePath",
+        "stripBasePath",
+        "isDetailModalPath",
+        "cleanDetailTitle",
+        "pushDetailEntry",
+        "popDetailEntry",
+        "replaceTopEntry"
+      ],
+      "register": "POPUP-HOST",
+      "verification": {
+        "web": {
+          "status": "verified",
+          "evidence": "Unit-tested under Node (scripts/detailModalNavigation.test.mjs), bundled into src/static/ui/, and verified live in built-in Chromium webview at 1440x900 and 390x844 (0 document reloads, 0 console errors)."
+        },
+        "ios": {
+          "status": "unverified",
+          "evidence": "Web-only browser navigation logic; Expo already uses an in-memory SPA stack with zero page reloads."
+        },
+        "android": {
+          "status": "unverified",
+          "evidence": "Web-only browser navigation logic; Expo already uses an in-memory SPA stack with zero page reloads."
+        }
+      }
+    },
     "frontend/ui/detailSecondaryModel.js": {
       "components": [
         "detailSecondaryModel",
@@ -5759,11 +5785,11 @@
       "components": [
         "ModalHost"
       ],
-      "purpose": "Browser modal host portal used by media-card actions and the Add-to-lists/Track popups.",
+      "purpose": "Browser modal host portal used by media-card actions, the Add-to-lists/Track popups, and the reload-free Entry Detail Modal (centered desktop dialog, edge-to-edge full-screen mobile overlay).",
       "verification": {
         "web": {
-          "status": "unverified",
-          "evidence": "Imported by the web bundle and UI build; no browser interaction pass."
+          "status": "verified",
+          "evidence": "Verified live in built-in Chromium webview at 1440x900 and 390x844 (desktop centered modal, nested Track modal layering, double-Escape dismissal, mobile edge-to-edge overlay, Global Search suggestion modal open, 0 document reloads, 0 console errors)."
         },
         "ios": {
           "status": "unverified",
@@ -6925,6 +6951,10 @@
     "frontend/ui/mountRatingScaleEditor.jsx": {
       "register": "RATING",
       "purpose": "Opens the shared rating scale editor from the Preferences Rating Scale menu and saves through /api/v1/user/rating-scales/."
+    },
+    "frontend/ui/detailModalNav.web.js": {
+      "register": "POPUP-HOST",
+      "purpose": "Web-only click, hx-boost, and React-adapter navigation interceptor that opens entry detail URLs inside ModalHost's DetailModal without reloading the underlying page. Carve-out: Expo already runs an in-memory SPA stack with zero page reloads."
     }
   }
 }

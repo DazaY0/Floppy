@@ -215,7 +215,7 @@ const styles = StyleSheet.create({
   },
   publicBar: { justifyContent: 'space-between' },
   brand: { flex: 1, minWidth: 0, alignItems: 'flex-start' },
-  logo: { width: 158, height: 36 },
+  logo: { width: 176, height: 54 },
   logoText: { fontSize: 20, fontWeight: '700', letterSpacing: 0.2 },
   menuButton: { width: 36, height: 40, alignItems: 'center', justifyContent: 'center', marginRight: 4 },
   bars: { width: 22, height: 16, justifyContent: 'space-between' },

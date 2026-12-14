@@ -1879,6 +1879,22 @@ def service_worker(request):
     return response
 
 
+@login_not_required
+@require_GET
+def favicon_ico(request):
+    """Serve the root /favicon.ico directly from static assets."""
+    candidates = [
+        *(Path(d) / "favicon" / "favicon.ico" for d in getattr(settings, "STATICFILES_DIRS", [])),
+        Path(settings.STATIC_ROOT) / "favicon" / "favicon.ico",
+    ]
+    for ico_path in candidates:
+        if ico_path.is_file():
+            response = HttpResponse(ico_path.read_bytes(), content_type="image/x-icon")
+            response["Cache-Control"] = "no-cache"
+            return response
+    return HttpResponse(status=404)
+
+
 __all__ = [
     "DETAIL_EPISODES_PER_PAGE",
     "DETAIL_SECONDARY_FRAGMENT",

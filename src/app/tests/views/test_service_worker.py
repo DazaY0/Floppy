@@ -68,6 +68,16 @@ class ServiceWorkerViewTests(TestCase):
         self.assertIn("event.respondWith(", body)
         self.assertIn("ignoreSearch: true", body)
 
+    def test_favicon_ico_is_available_without_login(self):
+        self.client.logout()
+
+        response = self.client.get(reverse("favicon_ico"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "image/x-icon")
+        self.assertEqual(response["Cache-Control"], "no-cache")
+        self.assertGreater(len(response.content), 0)
+
 
 class StaticJavascriptViewTests(TestCase):
     """Regression tests for app-served JavaScript assets."""

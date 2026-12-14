@@ -661,12 +661,14 @@ def media_delete(request):
     )
     model = apps.get_model(app_label="app", model_name=media_type)
 
+    deleted_item = None
     try:
         media = BasicMedia.objects.get_media(
             request.user,
             media_type,
             instance_id,
         )
+        deleted_item = getattr(media, "item", None)
         if media_type == MediaTypes.EPISODE.value:
             episode_item = media.item
             related_season = media.related_season
@@ -765,6 +767,35 @@ def media_delete(request):
 
     redirect_response = helpers.redirect_back(request)
     if request.headers.get("HX-Request"):
+        if request.headers.get("X-Floppy-Detail-Modal") == "1":
+            triggers = {
+                "closeModal": {},
+                "floppyDetailModalReload": {},
+                "showToast": {
+                    "message": gettext("Entry deleted."),
+                    "type": "success",
+                },
+            }
+            if deleted_item is not None:
+                remaining = select_preferred_activity_entry(
+                    BasicMedia.objects.filter_media_prefetch(
+                        request.user,
+                        deleted_item.media_id,
+                        deleted_item.media_type,
+                        deleted_item.source,
+                        season_number=deleted_item.season_number,
+                        library_media_type=deleted_item.library_media_type,
+                    )
+                )
+                triggers["floppyCardUpdate"] = card_update_event(
+                    deleted_item,
+                    remaining,
+                    request.user,
+                )
+            return HttpResponse(
+                status=204,
+                headers={"HX-Trigger": json.dumps(triggers)},
+            )
         return HttpResponse(status=204, headers={"HX-Redirect": redirect_response.url})
     return redirect_response
 
@@ -861,6 +892,22 @@ def media_rewatch(request):
 
     redirect_response = helpers.redirect_back(request)
     if request.headers.get("HX-Request"):
+        if request.headers.get("X-Floppy-Detail-Modal") == "1":
+            triggers = {
+                "closeModal": {},
+                "floppyDetailModalReload": {},
+            }
+            queued = list(messages.get_messages(request))
+            if queued:
+                last = queued[-1]
+                triggers["showToast"] = {
+                    "message": str(last),
+                    "type": "warning" if "warning" in last.tags else "info",
+                }
+            return HttpResponse(
+                status=204,
+                headers={"HX-Trigger": json.dumps(triggers)},
+            )
         return HttpResponse(status=204, headers={"HX-Redirect": redirect_response.url})
     return redirect_response
 

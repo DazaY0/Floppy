@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ProgressCard } from './ProgressCard.web';
 import { ProgressDialog } from './ProgressDialog';
 import { rootStyle } from './rootStyle.web';
+import { openDetailOrNavigate } from './detailModalNav.web';
 
 const canvas = document.createElement('canvas');
 canvas.width = canvas.height = 1;
@@ -219,7 +220,11 @@ function Adapter({ host, props }) {
   }, [open, props.control?.tvId, props.control?.instanceId, props.control?.mediaType]);
 
   const labels = { ...(props.labels || {}), ...(model?.labels || {}) };
-  const openExternal = url => { if (url) window.location.assign(url); };
+  const openExternal = url => {
+    if (!url) return;
+    setOpen(false);
+    openDetailOrNavigate(url);
+  };
 
   return <>
     <ProgressCard model={card} labels={props.labels} onOpen={openDialog} />

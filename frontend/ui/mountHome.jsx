@@ -8,6 +8,7 @@ import { createViewportRowWatcher } from './homeRowWatcher.web';
 import { createRemoteHomeActions, mergeHomeRowPage } from './homeTransportCore';
 import { createWebRequest } from './webRequest.web';
 import { rootStyle } from './rootStyle.web';
+import { openDetailOrNavigate } from './detailModalNav.web';
 
 const canvas = document.createElement('canvas');
 canvas.width = canvas.height = 1;
@@ -86,7 +87,7 @@ const rowHeightMemory = {
 };
 
 function assign(url) {
-  if (url) window.location.assign(url);
+  openDetailOrNavigate(url);
 }
 
 function Adapter({ host, props }) {

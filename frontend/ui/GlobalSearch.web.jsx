@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { GlobalSearch as SharedGlobalSearch } from './GlobalSearch.jsx';
+import { openDetailOrNavigate } from './detailModalNav.web';
 import { useKeyboardOverlap } from './keyboardOverlap.web';
 import { requestBarcode } from './barcodeEntry.web';
 import { createWebRequest } from './webRequest.web';
@@ -130,7 +131,7 @@ export function GlobalSearch({ host, props }) {
 
   const onSelectSuggestion = useCallback((suggestion) => {
     if (!suggestion?.url) return;
-    window.location.assign(new URL(suggestion.url, window.location.origin).toString());
+    openDetailOrNavigate(new URL(suggestion.url, window.location.origin).toString());
   }, []);
 
   const onBarcodeRequest = useCallback(

@@ -1,3 +1,4 @@
+import json
 import logging
 from collections import defaultdict
 
@@ -1736,6 +1737,28 @@ def sync_metadata(request, source, media_type, media_id, season_number=None):
 
     def _sync_redirect_response():
         if request.headers.get("HX-Request"):
+            if request.headers.get("X-Floppy-Detail-Modal") == "1":
+                triggers = {"floppyDetailModalReload": {}}
+                queued = list(messages.get_messages(request))
+                if queued:
+                    last = queued[-1]
+                    toast_type = (
+                        "error"
+                        if "error" in last.tags
+                        else "warning"
+                        if "warning" in last.tags
+                        else "info"
+                        if "info" in last.tags
+                        else "success"
+                    )
+                    triggers["showToast"] = {
+                        "message": str(last),
+                        "type": toast_type,
+                    }
+                return HttpResponse(
+                    status=204,
+                    headers={"HX-Trigger": json.dumps(triggers)},
+                )
             return HttpResponse(
                 status=204,
                 headers={
@@ -1759,6 +1782,19 @@ def sync_metadata(request, source, media_type, media_id, season_number=None):
 
     if source == Sources.MANUAL.value:
         msg = gettext("Manual items cannot be synced.")
+        if (
+            request.headers.get("HX-Request")
+            and request.headers.get("X-Floppy-Detail-Modal") == "1"
+        ):
+            return HttpResponse(
+                msg,
+                status=400,
+                headers={
+                    "HX-Trigger": json.dumps(
+                        {"showToast": {"message": msg, "type": "error"}}
+                    )
+                },
+            )
         messages.error(request, msg)
         return HttpResponse(
             msg,

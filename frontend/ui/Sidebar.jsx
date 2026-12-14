@@ -525,9 +525,9 @@ export function Sidebar({
 const styles = StyleSheet.create({
   root: { flex: 1, minHeight: 0, flexDirection: 'column' },
   header: { height: 64, flexDirection: 'row', alignItems: 'center',
-    paddingHorizontal: 24, borderBottomWidth: 1 },
-  logo: { width: 118, height: 36 },
-  logoMono: { width: 158, height: 36 },
+    paddingHorizontal: 16, borderBottomWidth: 1 },
+  logo: { width: 176, height: 54 },
+  logoMono: { width: 176, height: 54 },
   logoText: { fontSize: 20, fontWeight: '700', letterSpacing: 0.2 },
   primary: { flex: 1, minHeight: 0 },
   exploreViewport: { position: 'absolute', left: 0, right: 0,

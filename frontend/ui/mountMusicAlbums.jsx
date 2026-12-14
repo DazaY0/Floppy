@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { mountRoot } from '../settings/root';
 import { MusicView } from '../pages/MusicView';
 import { rootStyle } from './rootStyle.web';
+import { openDetailOrNavigate } from './detailModalNav.web';
 
 const canvas = document.createElement('canvas');
 canvas.width = canvas.height = 1;
@@ -45,7 +46,7 @@ function readPalette() {
 }
 
 function openAlbum(album) {
-  if (album.href) window.location.assign(album.href);
+  if (album.href) openDetailOrNavigate(album.href);
 }
 
 // The web card renders an img even when the server has no artwork. Keep a

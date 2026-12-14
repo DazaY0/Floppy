@@ -3,6 +3,7 @@ import { mountRoot } from '../settings/root';
 import { CollectionView } from '../pages/CollectionView';
 import { MediaCard } from './MediaCard.web';
 import { rootStyle } from './rootStyle.web';
+import { openDetailOrNavigate } from './detailModalNav.web';
 
 const canvas = document.createElement('canvas');
 canvas.width = canvas.height = 1;
@@ -61,7 +62,7 @@ function readPalette() {
 }
 
 function assign(url) {
-  if (url) window.location.assign(url);
+  openDetailOrNavigate(url);
 }
 
 function Adapter({ host, props }) {

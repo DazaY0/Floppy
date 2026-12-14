@@ -5,6 +5,7 @@ import '../ui/media-card.css';
 import '../ui/global-search.css';
 import '../ui/sidebar.css';
 import '../ui/modal-forms.css';
+import '../ui/detail-modal.css';
 import '../ui/statistics-fallback.css';
 import '../ui/people-parity.css';
 import './island-reveal.css';
@@ -13,11 +14,13 @@ import React from 'react';
 import { setIconRenderer } from '../ui/Icon';
 import { watchDevicePose } from './pose.web';
 import { Icon as WebIcon } from '../ui/IconRenderer.web.jsx';
+import { installDetailModalInterceptor } from '../ui/detailModalNav.web';
 
 // Shared components render icons through this adapter, so universal files do
 // not import a browser-only SVG implementation.
 setIconRenderer((spec, options) => React.createElement(WebIcon, { spec, ...options }));
 watchDevicePose();
+installDetailModalInterceptor();
 
 // One small loader on every page; React/RNW are fetched only when a card appears.
 const roots = new Map();

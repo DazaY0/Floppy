@@ -112,12 +112,15 @@ def sidebar_model(request, user, media_type):
     ]
     settings_active = any(path == reverse(name) for name in SETTINGS_URLS)
     mono = user.is_authenticated and user.logo_style == "monochrome"
+    logo_1x = f"{static('img/floppy-logo.png')}{app_tags.get_static_file_mtime('img/floppy-logo.png')}"
+    logo_2x = f"{static('img/floppy-logo@2x.png')}{app_tags.get_static_file_mtime('img/floppy-logo@2x.png')}"
+    logo_mono = f"{static('img/floppy-logo-white.png')}{app_tags.get_static_file_mtime('img/floppy-logo-white.png')}"
     return {
         "userId": str(user.pk),
         "pinsUrl": reverse("sidebar_pins"),
         "logo": {
-            "src": static("img/floppy-logo-white.png" if mono else "img/floppy-logo.png"),
-            "srcSet": None if mono else f'{static("img/floppy-logo.png")} 1x, {static("img/floppy-logo@2x.png")} 2x',
+            "src": logo_mono if mono else logo_1x,
+            "srcSet": None if mono else f"{logo_1x} 1x, {logo_2x} 2x",
             "mono": bool(mono),
         },
         "primary": primary,
