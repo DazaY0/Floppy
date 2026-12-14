@@ -1,0 +1,1 @@
+import{a as u}from"./chunk-UG6EXJ4Y.js";import"./chunk-CDNZJRHK.js";import{b as t,c as B,u as m,y as r}from"./chunk-AFANSN2R.js";var h=t(B());var e=t(m());function R(o,{label:f,type:i,attrs:n,...p}){let c=r(o,(0,e.jsx)(u,{flat:!0,type:i,...n,...p,children:f}));return Object.keys(n).some(s=>s.startsWith("hx-"))&&window.htmx?.process(o),c}export{R as mountButton};

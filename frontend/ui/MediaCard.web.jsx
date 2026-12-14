@@ -64,10 +64,13 @@ function ChevronRight() {
 
 // Text width in CSS pixels, measured with the element's own font.
 let measureContext;
-function textWidth(element, text) {
-  measureContext = measureContext || document.createElement('canvas').getContext('2d');
+function elementFont(element) {
   const style = getComputedStyle(element);
-  measureContext.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+  return `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+}
+function textWidth(element, text, font) {
+  measureContext = measureContext || document.createElement('canvas').getContext('2d');
+  measureContext.font = font || elementFont(element);
   return measureContext.measureText(text).width;
 }
 
@@ -263,7 +266,7 @@ function MediaRow({ model, slots, labels, actions, onAction, readOnly }) {
     return <div className="flex items-center gap-2.5" style={{ padding: '4px 0' }}>
       {model.rank != null && <span className="text-sm font-medium text-[var(--color-text-muted)]" style={{ width: 16 }}>{model.rank}</span>}
       <a href={model.href} className="shrink-0" {...{ 'hx-boost': 'true' }}>
-        <img data-media-artwork="" loading="lazy" decoding="sync" alt={model.title} src={model.image.src}
+        <img data-media-artwork="" loading="lazy" decoding="async" alt={model.title} src={model.image.src}
           className="object-cover bg-[var(--color-surface-alt)]" style={{ width: 40, height: 40, borderRadius: radius }} />
       </a>
       <div className="flex-1 min-w-0">
@@ -275,7 +278,7 @@ function MediaRow({ model, slots, labels, actions, onAction, readOnly }) {
   return <div className="flex items-center p-4 gap-4">
     <div className="shrink-0 relative">
       <a href={model.href} {...{ 'hx-boost': 'true' }}>
-        <img data-media-artwork="" loading="lazy" decoding="sync" alt={model.title}
+        <img data-media-artwork="" loading="lazy" decoding="async" alt={model.title}
           className="w-16 h-24 object-cover rounded shadow-md bg-[var(--color-surface-alt)]" src={model.image.src} />
       </a>
     </div>
@@ -421,21 +424,40 @@ function useRestTitle(ref, title, enabled) {
   useLayoutEffect(() => {
     const element = ref.current;
     if (!enabled || !element || !title) { setRest(null); return undefined; }
+    let frame = 0;
+    let alive = true;
     const measure = () => {
+      if (!alive || !element.isConnected) return;
       const room = element.clientWidth + 1;
-      if (!room || textWidth(element, title) <= room) { setRest(null); return; }
+      if (!room) { setRest(null); return; }
+      const font = elementFont(element);
+      if (textWidth(element, title, font) <= room) { setRest(null); return; }
       const words = title.split(/\s+/);
       for (let count = words.length - 1; count > 0; count -= 1) {
         const candidate = `${words.slice(0, count).join(' ').replace(/[\s,;:\-–]+$/, '')}…`;
-        if (textWidth(element, candidate) <= room) { setRest(candidate); return; }
+        if (textWidth(element, candidate, font) <= room) { setRest(candidate); return; }
       }
       setRest(null); // not even the first word fits: leave the plain ellipsis
     };
-    measure();
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    const schedule = () => {
+      if (frame) return;
+      if (typeof requestAnimationFrame === 'function') {
+        frame = requestAnimationFrame(() => { frame = 0; measure(); });
+      } else {
+        measure();
+      }
+    };
+    // Defer measurement out of synchronous mount flushSync so cards do not
+    // force layout and getComputedStyle one by one during initial hydration.
+    schedule();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule);
     observer?.observe(element);
-    document.fonts?.ready.then(measure);
-    return () => observer?.disconnect();
+    document.fonts?.ready.then(schedule);
+    return () => {
+      alive = false;
+      if (frame && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frame);
+      observer?.disconnect();
+    };
   }, [ref, title, enabled]);
   return rest;
 }
@@ -673,7 +695,7 @@ export const MediaCard = React.memo(function MediaCard({
   const hasTopRightChip = (model.cornerChips || []).some(isTopRightCornerChip);
   const card = <>
     <div ref={visualRef} className={`media-card-visual relative${quickActive || quickOpen ? ' media-quick-status-active' : ''}`}>
-      {model.recommend ? <div className="cursor-pointer">{art.src ? <img decoding="sync" loading="lazy" alt={model.title}
+      {model.recommend ? <div className="cursor-pointer">{art.src ? <img decoding="async" loading="lazy" alt={model.title}
         className={imgClass} style={aspectStyle} src={art.src} data-image-source={art.source} /> : <div className={imgClass} style={aspectStyle} />}</div> : <a href={model.href} {...(model.boost ? { 'hx-boost': 'true' } : {})} {...(model.external ? { target: '_blank', rel: 'noopener noreferrer' } : {})} onClick={(event) => {
         if (selection?.active) { event.preventDefault(); selection.toggle(); }
         else if (onOpen && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey && event.button === 0) {
@@ -684,7 +706,7 @@ export const MediaCard = React.memo(function MediaCard({
           <input type="checkbox" className="cursor-pointer w-5 h-5" checked={selection.selected}
             aria-label={model.title} onChange={selection.toggle} />
         </div>}
-        {art.src ? <img decoding="sync" loading="lazy" alt={model.title} className={imgClass} style={aspectStyle} src={art.src}
+        {art.src ? <img decoding="async" loading="lazy" alt={model.title} className={imgClass} style={aspectStyle} src={art.src}
           data-image-source={art.source}
           {...(model.video ? { 'data-image-fallback': art.fallback, 'data-image-fallback-on-small': 'true' } : {})} /> : <div className={imgClass} style={aspectStyle} />}
       </a>}

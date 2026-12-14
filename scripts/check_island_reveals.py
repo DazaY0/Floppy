@@ -95,10 +95,10 @@ PAGES = [
 # data-react-mounted. They are excluded from the reveal gate by
 # frontend/settings/island-reveal.css.
 NOOP_ROOTS = {"data-media-table-root", "data-media-column-menu-root"}
-# Shell roots whose server fallback matches the mounted island. They mount like
-# any island but stay visible meanwhile, because hx-boost swaps the body on every
-# navigation and a hidden fallback would blank them each time.
-VISIBLE_FALLBACK_ROOTS = {"data-sidebar-root"}
+# Shell and card roots whose server fallback matches the mounted island. They
+# mount like any island but stay visible meanwhile so category loads paint
+# immediately and off-screen media cards can hydrate lazily without blanking.
+VISIBLE_FALLBACK_ROOTS = {"data-sidebar-root", "data-media-card-root"}
 # A no-op adapter keeps server markup, so it may not resize between states.
 NOOP_WIDTH_TOLERANCE = 2
 NOOP_HEIGHT_TOLERANCE = 8

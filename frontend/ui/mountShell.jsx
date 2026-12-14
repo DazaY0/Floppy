@@ -2,28 +2,12 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
 import { mountRoot } from '../settings/root';
 import { MobileNav, TopBar } from './Shell';
-import { rootStyle } from './rootStyle.web';
+import { resolveColor, rootStyle } from './rootStyle.web';
 
 const THEME_CLASSES = [
   'light', 'dark', 'catppuccin_mocha', 'dracula', 'nord', 'gruvbox',
   'oled', 'glass', 'plex', 'projector', 'video_store', 'custom',
 ];
-
-const canvas = document.createElement('canvas');
-canvas.width = canvas.height = 1;
-const context = canvas.getContext('2d');
-
-function resolveColor(value, fallback) {
-  if (!value) return fallback;
-  if (/^(?:#|rgba?\()/i.test(value.trim())) return value.trim();
-  if (!context) return fallback;
-  context.clearRect(0, 0, 1, 1);
-  context.fillStyle = fallback;
-  context.fillStyle = value;
-  context.fillRect(0, 0, 1, 1);
-  const [red, green, blue, alpha] = context.getImageData(0, 0, 1, 1).data;
-  return `rgba(${red}, ${green}, ${blue}, ${alpha / 255})`;
-}
 
 function readPalette() {
   const css = rootStyle();
@@ -72,7 +56,6 @@ function ShellIsland({ host, props }) {
 
   useEffect(() => {
     const update = () => setTheme(readTheme());
-    update();
     const observer = new MutationObserver(update);
     observer.observe(document.documentElement, {
       attributes: true,

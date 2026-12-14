@@ -64,7 +64,6 @@ export function mountAlphabet(host, props) {
   function schedulePosition() {
     if (!disposed && !frame) frame = requestAnimationFrame(() => { frame = 0; position(); });
   }
-  position();
   let dispose;
   try {
     dispose = mountRoot(host, <AlphabetBar {...props} palette={palette} onNavigate={onNavigate} />);
@@ -72,7 +71,7 @@ export function mountAlphabet(host, props) {
     observer.disconnect();
     throw error;
   }
-  position();
+  schedulePosition();
   observer.observe(document.body);
   window.addEventListener('resize', schedulePosition);
   document.addEventListener('scroll', schedulePosition, { capture: true, passive: true });

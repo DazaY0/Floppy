@@ -171,6 +171,7 @@
           } else {
             window.localStorage.removeItem(storageKey);
           }
+          window.dispatchEvent(new Event('floppy-media-filters-saved'));
         } catch (error) {
           // Ignore storage failures (private mode or disabled storage).
         }

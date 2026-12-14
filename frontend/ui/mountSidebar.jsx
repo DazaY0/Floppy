@@ -3,27 +3,11 @@ import { View } from 'react-native';
 import { mountRoot } from '../settings/root';
 import { Icon } from './Icon';
 import { Sidebar } from './Sidebar';
-import { rootStyle } from './rootStyle.web';
+import { resolveColor, rootStyle } from './rootStyle.web';
 
 // Browser integration for the shared sidebar: theme tokens, HTMX boost, the
 // localStorage pin/view keys, Sortable drag, navigation forms and the mobile
 // open state.
-
-const canvas = document.createElement('canvas');
-canvas.width = canvas.height = 1;
-const context = canvas.getContext('2d');
-
-function resolveColor(value, fallback) {
-  if (!value) return fallback;
-  if (/^(?:#|rgba?\()/i.test(value.trim())) return value.trim();
-  if (!context) return fallback;
-  context.clearRect(0, 0, 1, 1);
-  context.fillStyle = fallback;
-  context.fillStyle = value;
-  context.fillRect(0, 0, 1, 1);
-  const [red, green, blue, alpha] = context.getImageData(0, 0, 1, 1).data;
-  return `rgba(${red}, ${green}, ${blue}, ${alpha / 255})`;
-}
 
 function readPalette() {
   const css = rootStyle();
@@ -54,7 +38,6 @@ function usePalette() {
   const [palette, setPalette] = useState(readPalette);
   useEffect(() => {
     const update = () => setPalette(readPalette());
-    update();
     const observer = new MutationObserver(update);
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style'] });
     const scheme = window.matchMedia('(prefers-color-scheme: dark)');
@@ -174,6 +157,21 @@ function readPins() {
   } catch { return { nav: [], lists: [] }; }
 }
 
+// Pre-attach persisted per-category library filters so clicking a sidebar
+// category hits the final filtered URL on the first request (staying inside
+// hx-boost instead of triggering a second full-page window.location.replace).
+function withSavedMediaFilters(href, userId) {
+  if (!href || !userId || href.includes('?')) return href;
+  const match = href.match(/\/medialist\/([^/?#]+)$/);
+  if (!match) return href;
+  try {
+    const saved = localStorage.getItem(`yamtrack.media.filters.${userId}.${match[1]}`);
+    return saved ? `${href}?${saved}` : href;
+  } catch {
+    return href;
+  }
+}
+
 // Lets sidebar.css lift the row-options layer above the phone drawer.
 const MENU_LAYER_PROPS = { dataSet: { menuDropdown: '1' } };
 
@@ -181,14 +179,20 @@ function SidebarView({ host, props }) {
   const palette = usePalette();
   const finePointer = useFinePointer();
   const [pins, setPins] = useState(readPins);
+  const [filterVersion, setFilterVersion] = useState(0);
   const pinned = pins.nav.filter(key => props.pinKeys.includes(key));
   const rawLists = pins.lists;
   const [pathname] = useState(() => window.location.pathname);
 
   useEffect(() => {
     const onPins = () => setPins(readPins());
+    const onFilters = () => setFilterVersion(v => v + 1);
     window.addEventListener('sidebar-pins-changed', onPins);
-    return () => window.removeEventListener('sidebar-pins-changed', onPins);
+    window.addEventListener('floppy-media-filters-saved', onFilters);
+    return () => {
+      window.removeEventListener('sidebar-pins-changed', onPins);
+      window.removeEventListener('floppy-media-filters-saved', onFilters);
+    };
   }, []);
 
   const savePins = useCallback(next => {
@@ -226,18 +230,22 @@ function SidebarView({ host, props }) {
   }), [pinned, decoratedLists, togglePin, unpinList]);
 
   const model = useMemo(() => {
-    const decorate = item => ({
-      ...item,
-      open: item.type === 'group'
-        ? item.views.some(view => view.current) || readOpen(item.key) === '1'
-        : item.type === 'lists'
-          ? readOpen('lists') === null
-            ? rawLists.length > 0
-            : readOpen('lists') === '1' || rawLists.some(entry => entry.url === pathname)
-          : undefined,
-      platformProps: item.href ? { href: item.href } : undefined,
-      views: item.views?.map(view => ({ ...view, platformProps: { href: view.href } })),
-    });
+    const decorate = item => {
+      const resolvedHref = withSavedMediaFilters(item.href, props.userId);
+      return {
+        ...item,
+        href: resolvedHref,
+        open: item.type === 'group'
+          ? item.views.some(view => view.current) || readOpen(item.key) === '1'
+          : item.type === 'lists'
+            ? readOpen('lists') === null
+              ? rawLists.length > 0
+              : readOpen('lists') === '1' || rawLists.some(entry => entry.url === pathname)
+            : undefined,
+        platformProps: resolvedHref ? { href: resolvedHref } : undefined,
+        views: item.views?.map(view => ({ ...view, platformProps: { href: view.href } })),
+      };
+    };
     return {
       ...props,
       primary: props.primary.map(decorate),
@@ -248,7 +256,7 @@ function SidebarView({ host, props }) {
         logoutPlatformProps: { href: props.bottom.logoutAction, 'data-hx-boost': 'false' },
       },
     };
-  }, [props, rawLists, pathname]);
+  }, [props, rawLists, pathname, filterVersion]);
 
   const renderIcon = useCallback(spec => <Icon spec={spec} />, []);
 

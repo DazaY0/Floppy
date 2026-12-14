@@ -71,6 +71,21 @@ test('a stylesheet change in <head> or a colour-scheme change is seen at once', 
   assert.equal(rootStyle().getPropertyValue('--color-text'), '#555555');
 });
 
+test('React Native Web style insertions in <head> do not bust the cache', async () => {
+  await nextTask();
+  tokens = { ...tokens, '--color-text': '#666666' };
+  computeCalls = 0;
+  assert.equal(rootStyle().getPropertyValue('--color-text'), '#666666');
+  assert.equal(computeCalls, 1);
+  const rnwSheet = { id: 'react-native-stylesheet' };
+  observers.filter(o => o.target === document.head).forEach(o => o.callback([
+    { type: 'childList', target: rnwSheet, addedNodes: [{ parentElement: rnwSheet }], removedNodes: [] },
+    { type: 'characterData', target: { parentElement: rnwSheet } },
+  ]));
+  assert.equal(rootStyle().getPropertyValue('--color-text'), '#666666');
+  assert.equal(computeCalls, 1);
+});
+
 test('observers are installed once', () => {
   const count = observers.length;
   rootStyle();

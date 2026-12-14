@@ -4,23 +4,7 @@ import { openDetailOrNavigate } from './detailModalNav.web';
 import { useKeyboardOverlap } from './keyboardOverlap.web';
 import { requestBarcode } from './barcodeEntry.web';
 import { createWebRequest } from './webRequest.web';
-import { rootStyle } from './rootStyle.web';
-
-const canvas = document.createElement('canvas');
-canvas.width = canvas.height = 1;
-const ctx = canvas.getContext('2d');
-
-function resolveColor(value, fallback) {
-  if (!value) return fallback;
-  if (/^(?:#|rgba?\()/i.test(value.trim())) return value.trim();
-  if (!ctx) return fallback;
-  ctx.clearRect(0, 0, 1, 1);
-  ctx.fillStyle = fallback;
-  ctx.fillStyle = value;
-  ctx.fillRect(0, 0, 1, 1);
-  const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
-  return `rgba(${r}, ${g}, ${b}, ${a / 255})`;
-}
+import { resolveColor, rootStyle } from './rootStyle.web';
 
 function readPalette() {
   const css = rootStyle();
@@ -47,7 +31,6 @@ function useCompact() {
   useEffect(() => {
     const query = window.matchMedia('(max-width: 639px)');
     const update = () => setCompact(query.matches);
-    update();
     query.addEventListener('change', update);
     return () => query.removeEventListener('change', update);
   }, []);
@@ -61,7 +44,6 @@ export function GlobalSearch({ host, props }) {
 
   useEffect(() => {
     const update = () => setPalette(readPalette());
-    update();
     const observer = new MutationObserver(update);
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style'] });
     const scheme = window.matchMedia('(prefers-color-scheme: dark)');

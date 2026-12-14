@@ -1,0 +1,1 @@
+import{b as e,c as s,d as o,u as t}from"./chunk-AFANSN2R.js";var r=e(s());var n=e(t());var y=o.create({wrap:{gap:8},label:{fontSize:13,fontWeight:"600"},note:{fontSize:12,lineHeight:17},frame:{borderWidth:1,borderRadius:8,padding:12},scrollContent:{minWidth:"100%"},code:{fontSize:12,lineHeight:18,fontFamily:"monospace"},actions:{flexDirection:"row",justifyContent:"flex-end"}});

@@ -1,0 +1,1 @@
+import{b as n}from"./chunk-ENRUDKM5.js";import"./chunk-AT5YGJCI.js";import"./chunk-DLNUBRFQ.js";import{b as o,c as f,u as t,y as m}from"./chunk-AFANSN2R.js";var g=o(f());var p=o(t());function a(r,e){return m(r,(0,p.jsx)(n,{host:r,props:e}))}export{a as mountProgressChanger};

@@ -1,0 +1,1 @@
+import{a as p}from"./chunk-42R2WXCN.js";import"./chunk-AT5YGJCI.js";import"./chunk-DLNUBRFQ.js";import"./chunk-UG6EXJ4Y.js";import"./chunk-CDNZJRHK.js";import{b as o,c as k,u as t,y as m}from"./chunk-AFANSN2R.js";var n=o(k());var i=o(t());function w(r,f){return m(r,(0,i.jsx)(p,{host:r,props:f}))}export{w as mountArtworkPicker};

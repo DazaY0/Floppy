@@ -1,0 +1,1 @@
+import{b as e,c,j as r,u as f}from"./chunk-AFANSN2R.js";var i=e(c());var t=e(f());function s({text:l,color:n,style:a}){if(!l)return null;let m=l.split(" \u2022 ");return(0,t.jsx)(r,{style:[{color:n},a],children:m.map((p,o)=>(0,t.jsxs)(i.default.Fragment,{children:[o>0?(0,t.jsx)(r,{style:{color:"#fff"},children:" \u2022 "}):null,p]},o))})}export{s as a};

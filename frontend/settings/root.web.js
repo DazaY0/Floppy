@@ -25,7 +25,7 @@ function inheritPageFont() {
 }
 
 export function mountRoot(host, element) {
-  const fallback = [...host.childNodes].map((node) => node.cloneNode(true));
+  let fallback = [...host.childNodes].map((node) => node.cloneNode(true));
   const root = createRoot(host);
   try {
     flushSync(() => root.render(createElement(KeyboardOverlapContext.Provider, { value: useKeyboardOverlap }, element)));
@@ -34,11 +34,13 @@ export function mountRoot(host, element) {
     host.replaceChildren(...fallback);
     throw error;
   }
+  // Release cloned fallback DOM immediately after a successful mount so large
+  // server fallbacks (sidebar, filters, cards) are not pinned in memory until unmount.
+  fallback = null;
   inheritPageFont();
   host.dataset.reactMounted = 'true';
   return () => {
     root.unmount();
-    host.replaceChildren(...fallback);
     delete host.dataset.reactMounted;
   };
 }

@@ -1,23 +1,12 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Badge as SharedBadge } from './Badge';
-import { rootStyle } from './rootStyle.web';
-
-const canvas = document.createElement('canvas');
-canvas.width = canvas.height = 1;
-const ctx = canvas.getContext('2d');
+import { resolveColor, rootStyle } from './rootStyle.web';
 
 // Resolve the existing theme contract to concrete native color and size values.
 function readAppearance(size, tone, nowrap, hovered) {
   const css = rootStyle();
   const token = (name, fallback) => css.getPropertyValue(name).trim() || fallback;
-  const color = (value, fallback) => {
-    if (/^(?:#|rgba?\()/i.test(value.trim())) return value.trim();
-    if (!ctx) return fallback;
-    ctx.clearRect(0, 0, 1, 1); ctx.fillStyle = fallback; ctx.fillStyle = value;
-    ctx.fillRect(0, 0, 1, 1);
-    const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
-    return `rgba(${r}, ${g}, ${b}, ${a / 255})`;
-  };
+  const color = (value, fallback) => resolveColor(value, fallback);
   const rem = Number.parseFloat(css.fontSize) || 16;
   const indigo = token('--color-indigo-600', 'oklch(51.1% 0.262 276.966)');
   const hues = {
@@ -61,9 +50,11 @@ function readAppearance(size, tone, nowrap, hovered) {
 export function Badge({ label, size = 'sm', tone = 'outline', href = '', nowrap = false }) {
   const [hovered, setHovered] = useState(false);
   const [appearance, setAppearance] = useState(() => readAppearance(size, tone, nowrap, hovered));
+  const mountedRef = useRef(false);
   useEffect(() => {
     const update = () => setAppearance(readAppearance(size, tone, nowrap, hovered));
-    update();
+    if (mountedRef.current) update();
+    else mountedRef.current = true;
     const observer = new MutationObserver(update);
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style'] });
     const scheme = window.matchMedia('(prefers-color-scheme: dark)');
