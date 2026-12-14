@@ -518,3 +518,225 @@ class ImportAniList(TestCase):
         )
         self.assertContains(updated_activity, "Saved match decisions")
         self.assertContains(updated_activity, "→ Solo Webtoon")
+
+    @patch("requests.Session.post")
+    def test_smart_overwrite_updates_manual_manga_in_place_and_preserves_floppy_fields(
+        self,
+        mock_request,
+    ):
+        """Smart overwrite updates progress/status in place without deleting rows or wiping Floppy-only data."""
+        item = Item.objects.create(
+            media_id="151349",
+            source=Sources.MANGAUPDATES.value,
+            media_type=MediaTypes.MANGA.value,
+            title="Solo Webtoon",
+        )
+        ref = external_references.save_observation(
+            self.user,
+            "anilist",
+            "myuser",
+            "anilist_media_id",
+            202,
+            MediaTypes.MANGA.value,
+            matched_item=None,
+            metadata={"title": "Solo Webtoon"},
+            needs_review=True,
+        )
+        external_references.save_correction([ref.pk], user=self.user, destination=item)
+
+        manual_start = datetime(2025, 3, 1, tzinfo=UTC)
+        manual_row = Manga.objects.create(
+            user=self.user,
+            item=item,
+            status=Status.IN_PROGRESS.value,
+            progress=12,
+            score=8.5,
+            start_date=manual_start,
+            notes="Floppy personal note",
+            reading_time=120,
+            entry_source="manual",
+        )
+
+        entry = self._anilist_entry(
+            anilist_id=202,
+            title="Solo Webtoon",
+            id_mal=None,
+            status="CURRENT",
+            score=0,
+            progress=45,
+            notes="",
+        )
+        entry["startedAt"] = {"year": None, "month": None, "day": None}
+        entry["completedAt"] = {"year": None, "month": None, "day": None}
+        mock_request.return_value.json.return_value = {
+            "data": {
+                "anime": {"lists": []},
+                "manga": {"lists": [{"isCustomList": False, "entries": [entry]}]},
+            }
+        }
+
+        counts, warnings = anilist.importer(None, self.user, "overwrite", "myuser")
+
+        self.assertEqual(warnings, "")
+        self.assertEqual(counts, {"manga": 1})
+        self.assertEqual(Manga.objects.filter(user=self.user, item=item).count(), 1)
+        manual_row.refresh_from_db()
+        self.assertEqual(manual_row.progress, 45)
+        self.assertEqual(manual_row.status, Status.IN_PROGRESS.value)
+        # Floppy-only fields are preserved when AniList leaves them blank.
+        self.assertEqual(float(manual_row.score), 8.5)
+        self.assertEqual(manual_row.notes, "Floppy personal note")
+        self.assertEqual(manual_row.reading_time, 120)
+        self.assertEqual(manual_row.entry_source, "manual")
+        self.assertEqual(manual_row.start_date.date(), manual_start.date())
+
+        # Re-running with unchanged AniList state is a no-op (zero updates).
+        counts_again, _ = anilist.importer(None, self.user, "overwrite", "myuser")
+        self.assertEqual(counts_again, {})
+
+    @patch("requests.Session.post")
+    def test_smart_overwrite_protects_floppy_reread_and_tracks_anilist_reread(
+        self,
+        mock_request,
+    ):
+        """Smart overwrite never clobbers a Floppy-only reread and appends AniList rereads safely."""
+        item = Item.objects.create(
+            media_id="777",
+            source=Sources.MAL.value,
+            media_type=MediaTypes.MANGA.value,
+            title="Berserk",
+        )
+        first_finish = datetime(2024, 5, 1, tzinfo=UTC)
+        first_read = Manga.objects.create(
+            user=self.user,
+            item=item,
+            status=Status.COMPLETED.value,
+            progress=100,
+            score=10,
+            end_date=first_finish,
+            notes="First read",
+        )
+        floppy_reread = Manga.objects.create(
+            user=self.user,
+            item=item,
+            status=Status.IN_PROGRESS.value,
+            progress=15,
+            notes="Floppy reread",
+        )
+
+        # Case 1: AniList still reports a single Completed run (repeat=0) ->
+        # Floppy's manual reread must NOT be overwritten or deleted.
+        completed_entry = self._anilist_entry(
+            anilist_id=303,
+            title="Berserk",
+            id_mal=777,
+            status="COMPLETED",
+            score=10,
+            progress=100,
+            repeat=0,
+            notes="",
+        )
+        completed_entry["startedAt"] = {"year": None, "month": None, "day": None}
+        completed_entry["completedAt"] = {"year": 2024, "month": 5, "day": 1}
+        mock_request.return_value.json.return_value = {
+            "data": {
+                "anime": {"lists": []},
+                "manga": {"lists": [{"isCustomList": False, "entries": [completed_entry]}]},
+            }
+        }
+
+        counts, _ = anilist.importer(None, self.user, "overwrite", "myuser")
+        self.assertEqual(counts, {})
+        self.assertEqual(Manga.objects.filter(user=self.user, item=item).count(), 2)
+        floppy_reread.refresh_from_db()
+        self.assertEqual(floppy_reread.status, Status.IN_PROGRESS.value)
+        self.assertEqual(floppy_reread.progress, 15)
+        self.assertEqual(floppy_reread.notes, "Floppy reread")
+
+        # Case 2: User starts rereading on AniList (REPEATING) on a title that
+        # only has one Completed row -> keeps the original Completed row intact
+        # and appends a new In Progress reread row, then promotes only the
+        # reread row on completion.
+        anime_item = Item.objects.create(
+            media_id="227",
+            source=Sources.MAL.value,
+            media_type=MediaTypes.ANIME.value,
+            title="FLCL",
+        )
+        original_watch = Anime.objects.create(
+            user=self.user,
+            item=anime_item,
+            status=Status.COMPLETED.value,
+            progress=6,
+            score=9,
+            end_date=first_finish,
+            notes="Original watch",
+        )
+        repeating_entry = self._anilist_entry(
+            anilist_id=404,
+            title="FLCL",
+            id_mal=227,
+            status="REPEATING",
+            score=9,
+            progress=2,
+            repeat=0,
+            notes="",
+            episodes=6,
+        )
+        repeating_entry["startedAt"] = {"year": None, "month": None, "day": None}
+        repeating_entry["completedAt"] = {"year": None, "month": None, "day": None}
+        mock_request.return_value.json.return_value = {
+            "data": {
+                "anime": {"lists": [{"isCustomList": False, "entries": [repeating_entry]}]},
+                "manga": {"lists": []},
+            }
+        }
+
+        anilist.importer(None, self.user, "overwrite", "myuser")
+        watches = list(
+            Anime.objects.filter(user=self.user, item=anime_item).order_by("created_at", "id")
+        )
+        self.assertEqual(len(watches), 2)
+        self.assertEqual(watches[0].pk, original_watch.pk)
+        self.assertEqual(watches[0].status, Status.COMPLETED.value)
+        self.assertEqual(watches[0].end_date.date(), first_finish.date())
+        self.assertEqual(watches[0].notes, "Original watch")
+        self.assertEqual(watches[1].status, Status.IN_PROGRESS.value)
+        self.assertEqual(watches[1].progress, 2)
+
+        # Finish the reread on AniList (COMPLETED, repeat=1): promotes only row 2.
+        finished_reread = self._anilist_entry(
+            anilist_id=404,
+            title="FLCL",
+            id_mal=227,
+            status="COMPLETED",
+            score=9.5,
+            progress=6,
+            repeat=1,
+            notes="",
+            episodes=6,
+        )
+        finished_reread["completedAt"] = {"year": 2026, "month": 12, "day": 14}
+        mock_request.return_value.json.return_value = {
+            "data": {
+                "anime": {"lists": [{"isCustomList": False, "entries": [finished_reread]}]},
+                "manga": {"lists": []},
+            }
+        }
+
+        anilist.importer(None, self.user, "overwrite", "myuser")
+        watches = list(
+            Anime.objects.filter(user=self.user, item=anime_item).order_by("created_at", "id")
+        )
+        self.assertEqual(len(watches), 2)
+        self.assertEqual(watches[0].pk, original_watch.pk)
+        self.assertEqual(watches[0].end_date.date(), first_finish.date())
+        self.assertEqual(float(watches[0].score), 9.0)
+        self.assertEqual(watches[1].status, Status.COMPLETED.value)
+        self.assertEqual(watches[1].progress, 6)
+        self.assertEqual(float(watches[1].score), 9.5)
+        self.assertEqual(watches[1].end_date.date(), datetime(2026, 12, 14, tzinfo=UTC).date())
+
+        # Unrelated Floppy-only items remain untouched.
+        first_read.refresh_from_db()
+        self.assertEqual(first_read.notes, "First read")

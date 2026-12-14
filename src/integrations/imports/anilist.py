@@ -1,6 +1,7 @@
 import logging
 from collections import defaultdict
 from datetime import UTC
+from decimal import Decimal
 
 import requests
 from django.apps import apps
@@ -17,6 +18,31 @@ from integrations.imports.helpers import MediaImportError, MediaImportUnexpected
 from integrations.models import ExternalReferenceReviewStatus
 
 logger = logging.getLogger(__name__)
+
+ANILIST_UPDATE_FIELDS = (
+    "status",
+    "progress",
+    "progressed_at",
+    "score",
+    "scored_at",
+    "start_date",
+    "end_date",
+    "notes",
+)
+
+
+def _normalize_score(value):
+    if value is None:
+        return None
+    return Decimal(str(value)).quantize(Decimal("0.1"))
+
+
+def _calendar_date(value):
+    if value is None:
+        return None
+    if timezone.is_aware(value):
+        return timezone.localtime(value).date()
+    return value.date()
 
 
 def get_token(request, redirect_uri=None):
@@ -115,15 +141,27 @@ class AniListImporter:
         if self.token is not None:
             self.token = helpers.decrypt_or_raise(self.token)
 
-        # Track existing media for "new" mode
-        self.existing_media = helpers.get_existing_media(user)
+        # Track existing anime/manga rows per (media_type, source, media_id) in
+        # chronological order so overwrite mode can update in place without
+        # ever deleting historical or Floppy-only reread entries.
+        self.existing_rows = defaultdict(lambda: defaultdict(lambda: defaultdict(list)))
+        for media_type in (MediaTypes.ANIME.value, MediaTypes.MANGA.value):
+            model = apps.get_model(app_label="app", model_name=media_type)
+            for row in (
+                model.objects.filter(user=user)
+                .select_related("item")
+                .order_by("created_at", "id")
+            ):
+                self.existing_rows[media_type][row.item.source][row.item.media_id].append(
+                    row,
+                )
         self.deleted_media = helpers.get_deleted_media(user)
+        self._processed_keys = set()
 
-        # Track media IDs to delete in overwrite mode
-        self.to_delete = defaultdict(lambda: defaultdict(set))
-
-        # Track bulk creation lists for each media type
+        # Track bulk creation and in-place update lists for each media type
         self.bulk_media = defaultdict(list)
+        self.bulk_updates = defaultdict(list)
+        self._queued_update_pks = set()
 
         logger.info(
             "Initialized AniList importer for user %s with mode %s",
@@ -183,6 +221,7 @@ class AniListImporter:
                                 large
                             }
                             idMal
+                            chapters
                         }
                         status
                         score(format: POINT_10_DECIMAL)
@@ -247,13 +286,25 @@ class AniListImporter:
         self._process_media_data(response["data"]["anime"], MediaTypes.ANIME.value)
         self._process_media_data(response["data"]["manga"], MediaTypes.MANGA.value)
 
-        helpers.cleanup_existing_media(self.to_delete, self.user)
         helpers.bulk_create_media(self.bulk_media, self.user)
+        for media_type, rows in self.bulk_updates.items():
+            if rows:
+                model = apps.get_model(app_label="app", model_name=media_type)
+                helpers.bulk_update_media(
+                    rows,
+                    model,
+                    ANILIST_UPDATE_FIELDS,
+                    self.user,
+                    change_reason="AniList sync",
+                )
 
-        imported_counts = {
-            media_type: len(media_list)
-            for media_type, media_list in self.bulk_media.items()
-        }
+        imported_counts = {}
+        for media_type in (MediaTypes.ANIME.value, MediaTypes.MANGA.value):
+            count = len(self.bulk_media.get(media_type, ())) + len(
+                self.bulk_updates.get(media_type, ()),
+            )
+            if count:
+                imported_counts[media_type] = count
 
         deduplicated_messages = "\n".join(dict.fromkeys(self.warnings))
         return imported_counts, deduplicated_messages
@@ -325,22 +376,61 @@ class AniListImporter:
             source = Sources.MAL.value
             media_id = str(media["idMal"])
 
-        # Check if we should process this entry based on mode
-        if not helpers.should_process_media(
-            self.existing_media,
-            self.to_delete,
-            media_type,
-            source,
-            media_id,
-            self.mode,
-            deleted_media=self.deleted_media,
-        ):
+        # Respect user deletions and skip duplicates within the same response.
+        if media_id in self.deleted_media[media_type][source]:
+            return
+        entry_key = (media_type, source, media_id)
+        if entry_key in self._processed_keys:
+            return
+        self._processed_keys.add(entry_key)
+
+        existing = self.existing_rows[media_type][source].get(media_id, [])
+        if existing and self.mode != "overwrite":
             return
 
         if content["status"] in ("CURRENT", "REPEATING"):
             status = Status.IN_PROGRESS.value
         else:
             status = content["status"].capitalize()
+
+        model = apps.get_model(app_label="app", model_name=media_type)
+        updated_at = (
+            timezone.now()
+            if content["updatedAt"] == 0
+            else timezone.datetime.fromtimestamp(content["updatedAt"], tz=UTC)
+        )
+
+        repeats_count = content["repeat"] or 0
+        # AniList uses zero for an unrated entry; Floppy permits a real zero.
+        score = content["score"] or None
+        if content["status"] == "REPEATING" and repeats_count == 0:
+            repeats_count = 1
+        progress = content["progress"] or 0
+        max_progress = (
+            content["media"].get("episodes") or content["media"].get("chapters") or 0
+        )
+        start_date = self._get_date(content["startedAt"])
+        end_date = self._get_date(content["completedAt"])
+        notes = content["notes"] or ""
+
+        if existing:
+            item = existing[0].item
+            self._sync_existing_entries(
+                existing,
+                model=model,
+                item=item,
+                media_type=media_type,
+                status=status,
+                progress=progress,
+                max_progress=max_progress,
+                score=score,
+                start_date=start_date,
+                end_date=end_date,
+                notes=notes,
+                repeats_count=repeats_count,
+                updated_at=updated_at,
+            )
+            return
 
         if target_item is not None:
             item = target_item
@@ -361,51 +451,287 @@ class AniListImporter:
                     "image": media["coverImage"]["large"],
                 },
             )
-        model = apps.get_model(app_label="app", model_name=media_type)
-        updated_at = (
-            timezone.now()
-            if content["updatedAt"] == 0
-            else timezone.datetime.fromtimestamp(content["updatedAt"], tz=UTC)
+
+        self._append_repeat_entries(
+            model=model,
+            item=item,
+            media_type=media_type,
+            count=repeats_count,
+            max_progress=max_progress,
+            score=score,
+            start_date=start_date,
+            notes=notes,
+            updated_at=updated_at,
+        )
+        self._append_entry(
+            model=model,
+            item=item,
+            media_type=media_type,
+            status=status,
+            progress=progress,
+            score=score,
+            start_date=start_date,
+            end_date=end_date,
+            notes=notes,
+            updated_at=updated_at,
         )
 
-        repeats_count = content["repeat"]
-        # AniList uses zero for an unrated entry; Floppy permits a real zero.
-        score = content["score"] or None
-        if content["status"] == "REPEATING" and repeats_count == 0:
-            repeats_count = 1
+    def _append_repeat_entries(
+        self,
+        *,
+        model,
+        item,
+        media_type,
+        count,
+        max_progress,
+        score,
+        start_date,
+        notes,
+        updated_at,
+    ):
+        for _ in range(count):
+            self._append_entry(
+                model=model,
+                item=item,
+                media_type=media_type,
+                status=Status.COMPLETED.value,
+                progress=max_progress,
+                score=score,
+                start_date=start_date,
+                end_date=None,
+                notes=notes,
+                updated_at=updated_at,
+            )
 
-        if repeats_count >= 1:
-            for _ in range(repeats_count):
-                max_progress = content["media"].get("episodes") or content["media"].get(
-                    "chapters",
-                )
-
-                instance = model(
-                    item=item,
-                    user=self.user,
-                    score=score,
-                    progress=max_progress or 0,
-                    status=Status.COMPLETED.value,
-                    start_date=self._get_date(content["startedAt"]),
-                    end_date=None,
-                    notes=content["notes"] or "",
-                )
-                instance._history_date = updated_at
-                self.bulk_media[media_type].append(instance)
-
+    def _append_entry(
+        self,
+        *,
+        model,
+        item,
+        media_type,
+        status,
+        progress,
+        score,
+        start_date,
+        end_date,
+        notes,
+        updated_at,
+    ):
         instance = model(
             item=item,
             user=self.user,
             score=score,
-            progress=content["progress"] or 0,
+            progress=progress,
             status=status,
-            start_date=self._get_date(content["startedAt"]),
-            end_date=self._get_date(content["completedAt"]),
-            notes=content["notes"] or "",
+            start_date=start_date,
+            end_date=end_date,
+            notes=notes,
         )
         instance._history_date = updated_at
-
         self.bulk_media[media_type].append(instance)
+
+    def _queue_row_update(
+        self,
+        row,
+        *,
+        media_type,
+        status,
+        progress,
+        score,
+        start_date,
+        end_date,
+        notes,
+        updated_at,
+    ):
+        """Update only changed fields on an existing row, preserving Floppy-only data."""
+        changed = False
+        if row.status != status:
+            was_completed = row.status == Status.COMPLETED.value
+            row.status = status
+            changed = True
+            if (
+                was_completed
+                and status != Status.COMPLETED.value
+                and end_date is None
+                and row.end_date is not None
+            ):
+                row.end_date = None
+
+        if row.progress != progress:
+            row.progress = progress
+            row.progressed_at = updated_at
+            changed = True
+
+        if score is not None and _normalize_score(row.score) != _normalize_score(score):
+            row.score = _normalize_score(score)
+            row.scored_at = updated_at
+            changed = True
+
+        if start_date is not None and _calendar_date(row.start_date) != _calendar_date(
+            start_date,
+        ):
+            row.start_date = start_date
+            changed = True
+
+        if end_date is not None and _calendar_date(row.end_date) != _calendar_date(
+            end_date,
+        ):
+            row.end_date = end_date
+            changed = True
+
+        if notes and row.notes != notes:
+            row.notes = notes
+            changed = True
+
+        if changed and row.pk not in self._queued_update_pks:
+            row._history_date = updated_at
+            self._queued_update_pks.add(row.pk)
+            self.bulk_updates[media_type].append(row)
+
+    def _sync_existing_entries(
+        self,
+        existing,
+        *,
+        model,
+        item,
+        media_type,
+        status,
+        progress,
+        max_progress,
+        score,
+        start_date,
+        end_date,
+        notes,
+        repeats_count,
+        updated_at,
+    ):
+        """Reconcile AniList state into existing rows without ever deleting rows."""
+        completed_rows = [
+            row for row in existing if row.status == Status.COMPLETED.value
+        ]
+        active_rows = [row for row in existing if row.status != Status.COMPLETED.value]
+
+        if status == Status.COMPLETED.value:
+            target_completed = repeats_count + 1
+            if len(completed_rows) >= target_completed:
+                # Floppy already has all of AniList's completed runs; never touch
+                # any active Floppy-only reread row.
+                self._queue_row_update(
+                    completed_rows[-1],
+                    media_type=media_type,
+                    status=status,
+                    progress=progress,
+                    score=score,
+                    start_date=start_date,
+                    end_date=end_date,
+                    notes=notes,
+                    updated_at=updated_at,
+                )
+                return
+
+            missing = target_completed - len(completed_rows)
+            if active_rows:
+                self._queue_row_update(
+                    active_rows[-1],
+                    media_type=media_type,
+                    status=status,
+                    progress=progress,
+                    score=score,
+                    start_date=start_date,
+                    end_date=end_date,
+                    notes=notes,
+                    updated_at=updated_at,
+                )
+                self._append_repeat_entries(
+                    model=model,
+                    item=item,
+                    media_type=media_type,
+                    count=missing - 1,
+                    max_progress=max_progress,
+                    score=score,
+                    start_date=start_date,
+                    notes=notes,
+                    updated_at=updated_at,
+                )
+                return
+
+            self._append_repeat_entries(
+                model=model,
+                item=item,
+                media_type=media_type,
+                count=missing - 1,
+                max_progress=max_progress,
+                score=score,
+                start_date=start_date,
+                notes=notes,
+                updated_at=updated_at,
+            )
+            self._append_entry(
+                model=model,
+                item=item,
+                media_type=media_type,
+                status=status,
+                progress=progress,
+                score=score,
+                start_date=start_date,
+                end_date=end_date,
+                notes=notes,
+                updated_at=updated_at,
+            )
+            return
+
+        missing_repeats = max(0, repeats_count - len(completed_rows))
+        self._append_repeat_entries(
+            model=model,
+            item=item,
+            media_type=media_type,
+            count=missing_repeats,
+            max_progress=max_progress,
+            score=score,
+            start_date=start_date,
+            notes=notes,
+            updated_at=updated_at,
+        )
+
+        if active_rows:
+            self._queue_row_update(
+                active_rows[-1],
+                media_type=media_type,
+                status=status,
+                progress=progress,
+                score=score,
+                start_date=start_date,
+                end_date=end_date,
+                notes=notes,
+                updated_at=updated_at,
+            )
+        elif repeats_count >= 1:
+            # AniList started a reread while all existing Floppy rows are
+            # completed: preserve the finished row(s) and append the reread.
+            self._append_entry(
+                model=model,
+                item=item,
+                media_type=media_type,
+                status=status,
+                progress=progress,
+                score=score,
+                start_date=start_date,
+                end_date=end_date,
+                notes=notes,
+                updated_at=updated_at,
+            )
+        else:
+            self._queue_row_update(
+                completed_rows[-1],
+                media_type=media_type,
+                status=status,
+                progress=progress,
+                score=score,
+                start_date=start_date,
+                end_date=end_date,
+                notes=notes,
+                updated_at=updated_at,
+            )
 
     def _get_date(self, date_dict):
         """Return date object from date dict."""
