@@ -1680,6 +1680,19 @@ def _render_standard_track_modal(
         return_url=return_url,
         submit_label=context["episode_plays_submit_label"],
     )
+    if episode_plays_tab_available and not episode_plays_domain.get(
+        "is_podcast_range",
+    ):
+        context["episode_plays_log"] = (
+            bulk_episode_tracking.build_episode_plays_log(
+                request.user,
+                source=episode_plays_domain["tracking_source"],
+                media_id=episode_plays_domain["tracking_media_id"],
+                library_media_type=episode_plays_domain.get("library_media_type") or "",
+                season_number=episode_plays_domain.get("locked_season_number"),
+                domain=episode_plays_domain,
+            )
+        )
     context["track_form_props_id"] = f"{track_form_id}-shared-form"
     presentation = track_form_presentation(
         request,

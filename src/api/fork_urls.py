@@ -320,6 +320,16 @@ urlpatterns = [
         name="api_media_episode_bulk",
     ),
     re_path(
+        r"^media/(?P<media_type>[^/]+)/(?P<source>[^/]+)/(?P<media_id>[^/]+)/episodes/plays/?$",
+        fork_views_tracking.MediaEpisodePlaysView.as_view(),
+        name="api_media_episode_plays",
+    ),
+    re_path(
+        r"^episodes/plays/(?P<play_id>\d+)/?$",
+        fork_views_tracking.EpisodePlayDetailView.as_view(),
+        name="api_episode_play_detail",
+    ),
+    re_path(
         r"^media/(?P<media_type>[^/]+)/(?P<source>[^/]+)/(?P<media_id>[^/]+)/tags/?$",
         fork_views_tracking.MediaTagsView.as_view(),
         name="api_media_tags",

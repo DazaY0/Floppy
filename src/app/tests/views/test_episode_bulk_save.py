@@ -1586,3 +1586,149 @@ class DistributeTargetTimestampsTests(TestCase):
         self.assertEqual(result[1], datetime(2024, 6, 1, tzinfo=UTC))
         self.assertEqual(result[2], datetime(2024, 1, 9, tzinfo=UTC))
         self.assertEqual(result[3], end)
+
+
+@override_settings(TRACK_TIME=True)
+class EpisodePlaysLogViewTests(TestCase):
+    """Per-episode plays timeline, inline date editing, and single-play deletion."""
+
+    def setUp(self):
+        user_model = get_user_model()
+        self.user = user_model.objects.create_user(username="got_fan", password="pw")
+        self.other_user = user_model.objects.create_user(
+            username="other_fan",
+            password="pw",
+        )
+        self.client.force_login(self.user)
+
+        self.tv_item = Item.objects.create(
+            media_id="1399",
+            source=Sources.TMDB.value,
+            media_type=MediaTypes.TV.value,
+            title="Game of Thrones",
+        )
+        self.tv = TV.objects.create(
+            user=self.user,
+            item=self.tv_item,
+            status=Status.IN_PROGRESS.value,
+        )
+        self.s1_item = Item.objects.create(
+            media_id="1399",
+            source=Sources.TMDB.value,
+            media_type=MediaTypes.SEASON.value,
+            season_number=1,
+            title="Season 1",
+        )
+        self.s2_item = Item.objects.create(
+            media_id="1399",
+            source=Sources.TMDB.value,
+            media_type=MediaTypes.SEASON.value,
+            season_number=2,
+            title="Season 2",
+        )
+        self.s1 = Season.objects.create(
+            user=self.user,
+            item=self.s1_item,
+            related_tv=self.tv,
+            status=Status.COMPLETED.value,
+        )
+        self.s2 = Season.objects.create(
+            user=self.user,
+            item=self.s2_item,
+            related_tv=self.tv,
+            status=Status.IN_PROGRESS.value,
+        )
+        self.ep1_item = Item.objects.create(
+            media_id="1399",
+            source=Sources.TMDB.value,
+            media_type=MediaTypes.EPISODE.value,
+            season_number=1,
+            episode_number=1,
+            title="Winter Is Coming",
+        )
+        self.ep2_item = Item.objects.create(
+            media_id="1399",
+            source=Sources.TMDB.value,
+            media_type=MediaTypes.EPISODE.value,
+            season_number=2,
+            episode_number=1,
+            title="The North Remembers",
+        )
+        self.play1 = Episode.objects.create(
+            related_season=self.s1,
+            item=self.ep1_item,
+            end_date=datetime(2024, 3, 10, 20, 0, tzinfo=UTC),
+        )
+        self.play2 = Episode.objects.create(
+            related_season=self.s2,
+            item=self.ep2_item,
+            end_date=datetime(2024, 4, 15, 21, 30, tzinfo=UTC),
+        )
+
+    def test_update_date_clear_date_and_invalid_date(self):
+        response = self.client.post(
+            reverse("episode_play_update_date", args=[self.play1.pk]),
+            {
+                "end_date": "2024-03-12T19:45",
+                "selected_season": "1",
+                "sort_order": "recent",
+            },
+            HTTP_HX_REQUEST="true",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.play1.refresh_from_db()
+        self.assertEqual(self.play1.end_date.date().isoformat(), "2024-03-12")
+        self.assertContains(response, "Winter Is Coming")
+        self.assertContains(response, "S01E01")
+        self.assertIn("Updated S01E01 watch date.", response["HX-Trigger"])
+
+        cleared = self.client.post(
+            reverse("episode_play_update_date", args=[self.play1.pk]),
+            {"end_date": "2024-03-12T19:45", "clear_date": "1"},
+            HTTP_HX_REQUEST="true",
+        )
+        self.assertEqual(cleared.status_code, 200)
+        self.play1.refresh_from_db()
+        self.assertIsNone(self.play1.end_date)
+        self.assertContains(cleared, "No date")
+
+        bad = self.client.post(
+            reverse("episode_play_update_date", args=[self.play1.pk]),
+            {"end_date": "not-a-date"},
+            HTTP_HX_REQUEST="true",
+        )
+        self.assertEqual(bad.status_code, 200)
+        self.assertContains(bad, "Enter a valid date.")
+
+    def test_delete_single_play_leaves_other_plays_intact_and_enforces_owner(self):
+        rewatch = Episode.objects.create(
+            related_season=self.s1,
+            item=self.ep1_item,
+            end_date=datetime(2025, 1, 5, 18, 0, tzinfo=UTC),
+        )
+
+        # Another user cannot edit or delete.
+        self.client.force_login(self.other_user)
+        self.assertEqual(
+            self.client.post(
+                reverse("episode_play_update_date", args=[self.play1.pk]),
+                {"end_date": "2024-01-01"},
+            ).status_code,
+            404,
+        )
+        self.assertEqual(
+            self.client.post(
+                reverse("episode_play_delete", args=[rewatch.pk]),
+            ).status_code,
+            404,
+        )
+
+        self.client.force_login(self.user)
+        deleted = self.client.post(
+            reverse("episode_play_delete", args=[rewatch.pk]),
+            HTTP_HX_REQUEST="true",
+        )
+        self.assertEqual(deleted.status_code, 200)
+        self.assertFalse(Episode.objects.filter(pk=rewatch.pk).exists())
+        self.assertTrue(Episode.objects.filter(pk=self.play1.pk).exists())
+        self.assertIn("Deleted S01E01 play.", deleted["HX-Trigger"])

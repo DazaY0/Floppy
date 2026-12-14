@@ -330,7 +330,26 @@ async function loadCollectionTab(identity) {
   return { entries: collectionRows(entries) };
 }
 
+function episodePlayRows(payload) {
+  const plays = Array.isArray(payload && payload.plays) ? payload.plays : [];
+  return plays.map(play => ({
+    id: String(play.id),
+    title: [play.code, play.title].filter(Boolean).join(' · ') || 'Episode play',
+    detail: play.score != null ? `Rated ${play.score}` : '',
+    date: dateText(play.end_date, true) || 'No date',
+  }));
+}
+
 async function loadPlaysTab(identity) {
+  if (identity && (identity.mediaType === 'tv' || identity.mediaType === 'anime' || identity.mediaType === 'season')) {
+    const typeSegment = identity.mediaType === 'anime' ? 'anime' : 'tv';
+    const query = identity.seasonNumber != null ? { season_number: identity.seasonNumber } : undefined;
+    const payload = await request(
+      `/api/v1/media/${encodeURIComponent(typeSegment)}/${encodeURIComponent(identity.source)}/${encodeURIComponent(identity.mediaId)}/episodes/plays/`,
+      { query },
+    );
+    return { entries: episodePlayRows(payload) };
+  }
   const history = await request(`${mediaPath(identity)}/history/`, { query: { limit: 50 } });
   return { entries: playRows(history) };
 }

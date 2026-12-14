@@ -1208,3 +1208,224 @@ def apply_bulk_episode_plays(
         migrated_flat_anime=migrated_flat_anime,
         created_grouped_tracking=created_grouped_tracking,
     )
+
+
+def _format_play_date_input(value):
+    """Format a datetime for an HTML date or datetime-local input in local time."""
+    if value is None:
+        return ""
+    local_value = timezone.localtime(value) if timezone.is_aware(value) else value
+    if settings.TRACK_TIME:
+        return local_value.strftime("%Y-%m-%dT%H:%M")
+    return local_value.strftime("%Y-%m-%d")
+
+
+def _parse_play_end_date(raw_value):
+    """Parse an edited episode play end_date; empty clears the date."""
+    if raw_value is None:
+        return None
+    if hasattr(raw_value, "hour"):
+        return coerce_episode_datetime(raw_value)
+    text = str(raw_value).strip()
+    if not text:
+        return None
+    tz = timezone.get_current_timezone()
+    parsed_dt = parse_datetime(text.replace("Z", "+00:00"))
+    if parsed_dt is not None:
+        return timezone.make_aware(parsed_dt, tz) if timezone.is_naive(parsed_dt) else parsed_dt
+    parsed_d = parse_date(text)
+    if parsed_d is not None:
+        combined = timezone.datetime.combine(parsed_d, timezone.datetime.min.time())
+        return timezone.make_aware(combined, tz)
+    msg = "Enter a valid date."
+    raise ValueError(msg)
+
+
+def build_episode_plays_log(
+    user,
+    *,
+    source,
+    media_id,
+    library_media_type="",
+    season_number=None,
+    domain=None,
+    total_episodes=None,
+):
+    """Return logged episode plays and watch-span summary for a TV/Anime show."""
+    filters = Q(
+        related_season__user=user,
+        related_season__item__media_id=str(media_id),
+        related_season__item__source=source,
+        dropped=False,
+    )
+    if library_media_type == MediaTypes.ANIME.value:
+        filters &= Q(
+            related_season__related_tv__item__library_media_type=MediaTypes.ANIME.value,
+        )
+    if season_number is not None:
+        filters &= Q(item__season_number=int(season_number))
+
+    title_lookup = {}
+    domain_episode_count = None
+    if domain and isinstance(domain.get("season_episode_map"), dict):
+        domain_episode_count = 0
+        for episodes in domain["season_episode_map"].values():
+            domain_episode_count += len(episodes)
+            for ep in episodes:
+                key = (ep.get("season_number"), ep.get("episode_number"))
+                if ep.get("episode_title"):
+                    title_lookup[key] = ep["episode_title"]
+
+    rows = list(
+        Episode.objects.filter(filters)
+        .select_related("item", "related_season", "related_season__item")
+        .order_by(
+            "item__season_number",
+            "item__episode_number",
+            "-end_date",
+            "-created_at",
+            "-id",
+        ),
+    )
+
+    plays = []
+    unique_coords = set()
+    seasons_seen = set()
+    dated_values = []
+    for episode in rows:
+        item = episode.item
+        s_num = item.season_number if item and item.season_number is not None else 0
+        e_num = item.episode_number if item and item.episode_number is not None else 0
+        unique_coords.add((s_num, e_num))
+        seasons_seen.add(s_num)
+        end_date = episode.end_date
+        if end_date is not None:
+            dated_values.append(end_date)
+        title = (
+            (item.title if item and item.title else "")
+            or title_lookup.get((s_num, e_num), "")
+            or f"Episode {e_num}"
+        )
+        plays.append(
+            {
+                "id": episode.pk,
+                "season_number": s_num,
+                "episode_number": e_num,
+                "code": f"S{s_num:02d}E{e_num:02d}",
+                "title": title,
+                "end_date": end_date,
+                "end_date_iso": end_date.isoformat() if end_date else "",
+                "end_date_input": _format_play_date_input(end_date),
+                "end_date_sort": int(end_date.timestamp()) if end_date else 0,
+                "status": episode.status,
+                "score": float(episode.score) if episode.score is not None else None,
+                "notes": episode.notes or "",
+            },
+        )
+
+    recent_order = sorted(
+        range(len(plays)),
+        key=lambda idx: (
+            plays[idx]["end_date"] is None,
+            -plays[idx]["end_date_sort"],
+            -plays[idx]["season_number"],
+            -plays[idx]["episode_number"],
+            -plays[idx]["id"],
+        ),
+    )
+    for rank, idx in enumerate(recent_order):
+        plays[idx]["recent_rank"] = rank
+
+    effective_total = (
+        domain_episode_count if domain_episode_count is not None else total_episodes
+    )
+    return {
+        "plays": plays,
+        "summary": {
+            "total_plays": len(plays),
+            "unique_episodes_watched": len(unique_coords),
+            "total_episodes": effective_total,
+            "first_watched_at": min(dated_values) if dated_values else None,
+            "last_watched_at": max(dated_values) if dated_values else None,
+            "seasons": sorted(seasons_seen),
+        },
+        "target": {
+            "source": source,
+            "media_id": str(media_id),
+            "library_media_type": library_media_type or "",
+            "season_number": int(season_number) if season_number is not None else None,
+            "total_episodes": effective_total,
+        },
+    }
+
+
+def _sync_season_after_play_edit(related_season, user_id):
+    """Refresh season/show status and library view caches after an episode play edit."""
+    if hasattr(related_season, "_episode_stats_cache"):
+        delattr(related_season, "_episode_stats_cache")
+    related_season._sync_status_after_episode_change()
+    cache_utils.clear_library_view_caches(
+        user_id,
+        media_types=(
+            MediaTypes.EPISODE.value,
+            MediaTypes.TV.value,
+            MediaTypes.ANIME.value,
+        ),
+    )
+
+
+def update_episode_play_date(user, play_id, raw_end_date):
+    """Update a single logged episode play's end_date for ``user``."""
+    episode = (
+        Episode.objects.select_related(
+            "item",
+            "related_season",
+            "related_season__item",
+            "related_season__related_tv",
+        )
+        .get(pk=play_id, related_season__user=user)
+    )
+    parsed_date = _parse_play_end_date(raw_end_date)
+    episode.end_date = parsed_date
+    episode.save(update_fields=["end_date"])
+    _sync_season_after_play_edit(episode.related_season, user.id)
+    return episode
+
+
+def delete_episode_play(user, play_id):
+    """Delete a single logged episode play owned by ``user``."""
+    episode = (
+        Episode.objects.select_related(
+            "item",
+            "related_season",
+            "related_season__item",
+            "related_season__related_tv",
+            "related_season__related_tv__item",
+        )
+        .get(pk=play_id, related_season__user=user)
+    )
+    related_season = episode.related_season
+    season_item = related_season.item
+    library_media_type = (
+        related_season.related_tv.item.library_media_type
+        if related_season.related_tv and related_season.related_tv.item
+        else ""
+    )
+    info = {
+        "source": season_item.source,
+        "media_id": str(season_item.media_id),
+        "library_media_type": library_media_type or "",
+        "season_number": (
+            episode.item.season_number
+            if episode.item and episode.item.season_number is not None
+            else season_item.season_number
+        ),
+        "episode_number": (
+            episode.item.episode_number
+            if episode.item and episode.item.episode_number is not None
+            else 0
+        ),
+    }
+    episode.delete()
+    _sync_season_after_play_edit(related_season, user.id)
+    return info

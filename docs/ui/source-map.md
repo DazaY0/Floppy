@@ -676,6 +676,7 @@ Status: `Partial / coexisting`
 - `src/templates/app/components/fill_track.html`
 - `src/templates/app/components/fill_track_episode.html`
 - `src/templates/app/components/fill_track_episode_bulk.html`
+- `src/templates/app/components/episode_plays_log.html`
 - `src/templates/app/components/fill_track_song.html` (album rows pass `play_count`, so the hidden fallback reads no per-track history)
 - `src/templates/app/components/fill_track_song_listen_count.html`
 - `src/templates/app/components/media_metadata_panel.html`

@@ -3,6 +3,15 @@
 {% load widget_tweaks %}
 {% load user_tags %}
 
+{% if episode_plays_log %}
+  {% include "app/components/episode_plays_log.html" %}
+  <details class="mt-5 rounded-lg border border-[var(--color-surface-strong)] bg-[var(--color-surface)] p-4">
+    <summary class="cursor-pointer text-sm font-medium text-[var(--color-text-secondary)] hover:text-[var(--color-text)]">
+      {% translate "Bulk log episode range" %}
+    </summary>
+    <div class="mt-4">
+{% endif %}
+
 {% if episode_plays_presentation %}
   {{ episode_plays_presentation|json_script:episode_plays_presentation_id }}
   <div data-bulk-episode-form-root data-props-id="{{ episode_plays_presentation_id }}"></div>
@@ -222,3 +231,8 @@
     </button>
   </div>
 </form>
+
+{% if episode_plays_log %}
+    </div>
+  </details>
+{% endif %}

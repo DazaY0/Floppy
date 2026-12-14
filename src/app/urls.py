@@ -268,6 +268,16 @@ urlpatterns = [
     path("episode_drop", views.episode_drop, name="episode_drop"),
     path("episode_bulk_save", views.episode_bulk_save, name="episode_bulk_save"),
     path(
+        "episode-plays/<int:play_id>/date/",
+        views.episode_play_update_date,
+        name="episode_play_update_date",
+    ),
+    path(
+        "episode-plays/<int:play_id>/delete/",
+        views.episode_play_delete,
+        name="episode_play_delete",
+    ),
+    path(
         "episodes/history-poll/<int:season_id>/",
         views.episode_history_poll,
         name="episode_history_poll",

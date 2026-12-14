@@ -1,0 +1,200 @@
+{% load i18n %}
+{% load user_tags %}
+{% load app_tags %}
+
+<div id="episode-plays-log"
+     class="space-y-4"
+     x-data="{
+       selectedSeason: '{{ selected_season|default:"all"|escapejs }}',
+       sortOrder: '{{ sort_order|default:"season"|escapejs }}',
+       editingId: {{ episode_play_error_id|default:'null' }},
+       confirmDeleteId: null
+     }">
+  {% with summary=episode_plays_log.summary target=episode_plays_log.target %}
+    <div class="rounded-lg border border-[var(--color-surface-strong)] bg-[var(--color-surface)] p-4">
+      <div class="flex flex-wrap items-baseline justify-between gap-2">
+        <div class="text-sm font-medium text-[var(--color-text)]">
+          {% if summary.total_episodes %}
+            {% blocktranslate trimmed with watched=summary.unique_episodes_watched total=summary.total_episodes %}
+              {{ watched }} / {{ total }} episodes watched
+            {% endblocktranslate %}
+          {% else %}
+            {% blocktranslate trimmed with watched=summary.unique_episodes_watched %}
+              {{ watched }} episodes watched
+            {% endblocktranslate %}
+          {% endif %}
+          <span class="text-[var(--color-text-muted)]">
+            ·
+            {% blocktranslate count counter=summary.total_plays trimmed %}
+              {{ counter }} play
+            {% plural %}
+              {{ counter }} plays
+            {% endblocktranslate %}
+          </span>
+        </div>
+        {% if summary.first_watched_at or summary.last_watched_at %}
+          <div class="text-xs text-[var(--color-text-muted)]">
+            {% if summary.first_watched_at %}
+              {% blocktranslate trimmed with first=summary.first_watched_at|user_date_format:user %}
+                First watched {{ first }}
+              {% endblocktranslate %}
+            {% endif %}
+            {% if summary.first_watched_at and summary.last_watched_at %} · {% endif %}
+            {% if summary.last_watched_at %}
+              {% blocktranslate trimmed with last=summary.last_watched_at|user_date_format:user %}
+                Last watched {{ last }}
+              {% endblocktranslate %}
+            {% endif %}
+          </div>
+        {% endif %}
+      </div>
+
+      {% if episode_plays_log.plays %}
+        <div class="mt-3 flex flex-wrap items-center justify-between gap-2">
+          {% if summary.seasons|length > 1 %}
+            <select aria-label="{% translate "Filter by season" %}"
+                    x-model="selectedSeason"
+                    class="rounded-md border border-[var(--color-surface-border)] bg-[var(--color-surface-strong)] px-3 py-1.5 text-xs text-[var(--color-text)]">
+              <option value="all">{% translate "All seasons" %}</option>
+              {% for season_num in summary.seasons %}
+                <option value="{{ season_num }}">
+                  {% if season_num == 0 %}
+                    {% translate "Specials" %}
+                  {% else %}
+                    {% blocktranslate with num=season_num %}Season {{ num }}{% endblocktranslate %}
+                  {% endif %}
+                </option>
+              {% endfor %}
+            </select>
+          {% else %}
+            <div></div>
+          {% endif %}
+
+          <div class="inline-flex rounded-md border border-[var(--color-surface-border)] bg-[var(--color-surface-strong)] p-0.5 text-xs">
+            <button type="button"
+                    @click="sortOrder = 'season'"
+                    :class="sortOrder === 'season' ? 'bg-[var(--color-surface)] text-[var(--color-text)] font-medium' : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'"
+                    class="rounded px-2.5 py-1 transition-colors cursor-pointer">
+              {% translate "Season order" %}
+            </button>
+            <button type="button"
+                    @click="sortOrder = 'recent'"
+                    :class="sortOrder === 'recent' ? 'bg-[var(--color-surface)] text-[var(--color-text)] font-medium' : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'"
+                    class="rounded px-2.5 py-1 transition-colors cursor-pointer">
+              {% translate "Newest watched" %}
+            </button>
+          </div>
+        </div>
+      {% endif %}
+    </div>
+
+    {% if episode_plays_log.plays %}
+      <div class="flex flex-col gap-2 max-h-96 overflow-y-auto pr-1">
+        {% for play in episode_plays_log.plays %}
+          <div x-show="selectedSeason === 'all' || selectedSeason === '{{ play.season_number }}'"
+               :style="sortOrder === 'recent' ? { order: {{ play.recent_rank }} } : { order: {{ forloop.counter0 }} }"
+               class="rounded-lg border border-[var(--color-surface-strong)] bg-[var(--color-surface)] px-3 py-2.5">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2 min-w-0 flex-1">
+                <span class="shrink-0 rounded bg-[var(--color-surface-strong)] px-2 py-0.5 font-mono text-xs text-[var(--color-text-secondary)]">
+                  {{ play.code }}
+                </span>
+                <span class="min-w-0 truncate text-sm font-medium text-[var(--color-text)]">
+                  {{ play.title }}
+                </span>
+              </div>
+
+              <div class="flex items-center gap-3 shrink-0 text-xs">
+                <span class="text-[var(--color-text-muted)]">
+                  {% if play.end_date %}
+                    {{ play.end_date|datetime_format:user }}
+                  {% else %}
+                    {% translate "No date" %}
+                  {% endif %}
+                </span>
+                <button type="button"
+                        @click="editingId = (editingId === {{ play.id }} ? null : {{ play.id }}); confirmDeleteId = null"
+                        class="text-[var(--color-link)] hover:underline cursor-pointer">
+                  {% translate "Edit date" %}
+                </button>
+                <template x-if="confirmDeleteId !== {{ play.id }}">
+                  <button type="button"
+                          @click="confirmDeleteId = {{ play.id }}; editingId = null"
+                          class="text-[var(--color-text-muted)] hover:text-red-300 cursor-pointer">
+                    {% translate "Delete" %}
+                  </button>
+                </template>
+                <template x-if="confirmDeleteId === {{ play.id }}">
+                  <form method="post"
+                        action="{% url 'episode_play_delete' play.id %}"
+                        hx-post="{% url 'episode_play_delete' play.id %}"
+                        hx-target="#episode-plays-log"
+                        hx-swap="outerHTML"
+                        class="inline-flex items-center gap-2">
+                    {% csrf_token %}
+                    <input type="hidden" name="scope_season_number" value="{{ target.season_number|default_if_none:'' }}">
+                    <input type="hidden" name="total_episodes" value="{{ target.total_episodes|default_if_none:'' }}">
+                    <input type="hidden" name="library_media_type" value="{{ target.library_media_type }}">
+                    <input type="hidden" name="selected_season" :value="selectedSeason">
+                    <input type="hidden" name="sort_order" :value="sortOrder">
+                    <button type="submit" class="text-red-300 hover:text-red-200 font-medium cursor-pointer">
+                      {% translate "Confirm" %}
+                    </button>
+                    <button type="button"
+                            @click="confirmDeleteId = null"
+                            class="text-[var(--color-text-muted)] hover:text-[var(--color-text)] cursor-pointer">
+                      {% translate "Cancel" %}
+                    </button>
+                  </form>
+                </template>
+              </div>
+            </div>
+
+            <div x-show="editingId === {{ play.id }}" x-cloak class="mt-2.5 pt-2.5 border-t border-[var(--color-surface-strong)]">
+              <form method="post"
+                    action="{% url 'episode_play_update_date' play.id %}"
+                    hx-post="{% url 'episode_play_update_date' play.id %}"
+                    hx-target="#episode-plays-log"
+                    hx-swap="outerHTML"
+                    class="flex flex-wrap items-center gap-2">
+                {% csrf_token %}
+                <input type="hidden" name="scope_season_number" value="{{ target.season_number|default_if_none:'' }}">
+                <input type="hidden" name="total_episodes" value="{{ target.total_episodes|default_if_none:'' }}">
+                <input type="hidden" name="library_media_type" value="{{ target.library_media_type }}">
+                <input type="hidden" name="selected_season" :value="selectedSeason">
+                <input type="hidden" name="sort_order" :value="sortOrder">
+                <input type="{% if TRACK_TIME %}datetime-local{% else %}date{% endif %}"
+                       name="end_date"
+                       value="{{ play.end_date_input }}"
+                       aria-label="{% translate "Watched date" %}"
+                       class="rounded-md border border-[var(--color-surface-border)] bg-[var(--color-surface-strong)] px-2.5 py-1.5 text-xs text-[var(--color-text)]">
+                <button type="submit"
+                        class="rounded-md bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-700 cursor-pointer">
+                  {% translate "Save" %}
+                </button>
+                <button type="submit"
+                        name="clear_date"
+                        value="1"
+                        class="rounded-md border border-[var(--color-surface-border)] bg-[var(--color-surface-strong)] px-2.5 py-1.5 text-xs text-[var(--color-text-secondary)] hover:text-[var(--color-text)] cursor-pointer">
+                  {% translate "Clear date" %}
+                </button>
+                <button type="button"
+                        @click="editingId = null"
+                        class="px-2 py-1.5 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)] cursor-pointer">
+                  {% translate "Cancel" %}
+                </button>
+              </form>
+              {% if episode_play_error and episode_play_error_id == play.id %}
+                <p class="mt-1.5 text-xs text-red-300">{{ episode_play_error }}</p>
+              {% endif %}
+            </div>
+          </div>
+        {% endfor %}
+      </div>
+    {% else %}
+      <p class="text-sm text-[var(--color-text-muted)]">
+        {% translate "No episode plays logged yet." %}
+      </p>
+    {% endif %}
+  {% endwith %}
+</div>

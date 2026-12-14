@@ -1374,3 +1374,63 @@ class HistoryEpisodeFilterReproTests(FloppyApiTestCase):
     def test_entry_item_carries_library_bucket(self):
         entry = self._episode_entries()[0]
         self.assertEqual(entry["item"]["library_media_type"], "episode")
+
+
+class MediaEpisodePlaysApiTests(FloppyApiTestCase):
+    """GET episode plays log and PATCH/DELETE individual episode play endpoints."""
+
+    def test_list_patch_and_delete_episode_plays_with_owner_isolation(self):
+        episode = self.episode_medias[0]
+        episode.end_date = datetime.datetime(2024, 6, 1, 20, 0, tzinfo=datetime.UTC)
+        episode.save(update_fields=["end_date"])
+        season_item = episode.related_season.item
+
+        listed = self.call_api(
+            "get",
+            "api_media_episode_plays",
+            args=("tv", season_item.source, season_item.media_id),
+            headers=self.auth_headers,
+        )
+        self.assertEqual(listed.status_code, HTTP.OK, listed.content)
+        payload = listed.json()
+        self.assertGreaterEqual(payload["summary"]["total_plays"], 1)
+        play_ids = [row["id"] for row in payload["plays"]]
+        self.assertIn(episode.pk, play_ids)
+
+        patched = self.call_api(
+            "patch",
+            "api_episode_play_detail",
+            args=(episode.pk,),
+            payload={"end_date": "2024-06-05T21:15:00Z"},
+            headers=self.auth_headers,
+        )
+        self.assertEqual(patched.status_code, HTTP.OK, patched.content)
+        episode.refresh_from_db()
+        self.assertEqual(episode.end_date.date().isoformat(), "2024-06-05")
+
+        bad_date = self.call_api(
+            "patch",
+            "api_episode_play_detail",
+            args=(episode.pk,),
+            payload={"end_date": "not-a-date"},
+            headers=self.auth_headers,
+        )
+        self.assertEqual(bad_date.status_code, HTTP.BAD_REQUEST)
+
+        other_patch = self.call_api(
+            "patch",
+            "api_episode_play_detail",
+            args=(episode.pk,),
+            payload={"end_date": None},
+            headers=self.auth_headers2,
+        )
+        self.assertEqual(other_patch.status_code, HTTP.NOT_FOUND)
+
+        deleted = self.call_api(
+            "delete",
+            "api_episode_play_detail",
+            args=(episode.pk,),
+            headers=self.auth_headers,
+        )
+        self.assertEqual(deleted.status_code, HTTP.NO_CONTENT)
+        self.assertFalse(Episode.objects.filter(pk=episode.pk).exists())

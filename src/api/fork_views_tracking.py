@@ -7,6 +7,7 @@ from http import HTTPStatus as HTTP  # noqa: N814
 from django.conf import settings
 from django.db.models import Count
 from django.utils import timezone
+from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
 from rest_framework import views as drf_views
 from rest_framework.response import Response
@@ -808,6 +809,137 @@ class MediaEpisodeBulkView(drf_views.APIView):
             media_id,
         )
         return Response({"task_id": task.id}, status=HTTP.ACCEPTED)
+
+
+# /api/v1/media/[media_type]/[source]/[media_id]/episodes/plays/
+class MediaEpisodePlaysView(drf_views.APIView):
+    """List logged per-episode plays and watch-span summary for a TV/Anime show."""
+
+    @extend_schema(
+        parameters=[MEDIA_TYPE_PARAM],
+        responses={200: OpenApiTypes.OBJECT, 400: DetailErrorSerializer},
+    )
+    def get(self, request, media_type, source, media_id):
+        """Return logged episode plays, optionally scoped to one season."""
+        from app.services import bulk_episode_tracking
+
+        if media_type not in (MediaTypes.TV.value, MediaTypes.ANIME.value):
+            return Response(
+                {"detail": "Episode plays are supported only for 'tv' or 'anime'."},
+                status=HTTP.BAD_REQUEST,
+            )
+        raw_season = request.query_params.get("season_number")
+        season_number = None
+        if raw_season not in (None, ""):
+            try:
+                season_number = int(raw_season)
+            except (TypeError, ValueError):
+                return Response(
+                    {"detail": "season_number must be an integer."},
+                    status=HTTP.BAD_REQUEST,
+                )
+
+        log = bulk_episode_tracking.build_episode_plays_log(
+            request.user,
+            source=source,
+            media_id=media_id,
+            library_media_type=media_type if media_type == MediaTypes.ANIME.value else "",
+            season_number=season_number,
+        )
+        summary = log["summary"]
+        return Response(
+            {
+                "summary": {
+                    "total_plays": summary["total_plays"],
+                    "unique_episodes_watched": summary["unique_episodes_watched"],
+                    "total_episodes": summary["total_episodes"],
+                    "first_watched_at": (
+                        summary["first_watched_at"].isoformat()
+                        if summary["first_watched_at"]
+                        else None
+                    ),
+                    "last_watched_at": (
+                        summary["last_watched_at"].isoformat()
+                        if summary["last_watched_at"]
+                        else None
+                    ),
+                    "seasons": summary["seasons"],
+                },
+                "plays": [
+                    {
+                        "id": play["id"],
+                        "season_number": play["season_number"],
+                        "episode_number": play["episode_number"],
+                        "code": play["code"],
+                        "title": play["title"],
+                        "end_date": play["end_date_iso"] or None,
+                        "status": play["status"],
+                        "score": play["score"],
+                        "notes": play["notes"],
+                    }
+                    for play in log["plays"]
+                ],
+            },
+            status=HTTP.OK,
+        )
+
+
+# /api/v1/episodes/plays/[play_id]/
+class EpisodePlayDetailView(drf_views.APIView):
+    """Update the watch date of or delete one logged episode play."""
+
+    @extend_schema(
+        request=OpenApiTypes.OBJECT,
+        responses={
+            200: OpenApiTypes.OBJECT,
+            400: DetailErrorSerializer,
+            404: DetailErrorSerializer,
+        },
+    )
+    def patch(self, request, play_id):
+        """Body: {"end_date": ISO string | null}."""
+        from app.services import bulk_episode_tracking
+
+        if "end_date" not in request.data:
+            return Response(
+                {"detail": "end_date is required."},
+                status=HTTP.BAD_REQUEST,
+            )
+        try:
+            episode = bulk_episode_tracking.update_episode_play_date(
+                request.user,
+                play_id,
+                request.data.get("end_date"),
+            )
+        except Episode.DoesNotExist:
+            return Response({"detail": "Episode play not found."}, status=HTTP.NOT_FOUND)
+        except ValueError as error:
+            return Response({"detail": str(error)}, status=HTTP.BAD_REQUEST)
+
+        s_num = episode.item.season_number if episode.item and episode.item.season_number is not None else 0
+        e_num = episode.item.episode_number if episode.item and episode.item.episode_number is not None else 0
+        return Response(
+            {
+                "id": episode.pk,
+                "season_number": s_num,
+                "episode_number": e_num,
+                "code": f"S{s_num:02d}E{e_num:02d}",
+                "title": episode.item.title if episode.item else "",
+                "end_date": episode.end_date.isoformat() if episode.end_date else None,
+            },
+            status=HTTP.OK,
+        )
+
+    @extend_schema(responses={204: None, 404: DetailErrorSerializer})
+    def delete(self, request, play_id):
+        """Delete one logged episode play."""
+        from app.services import bulk_episode_tracking
+
+        try:
+            bulk_episode_tracking.delete_episode_play(request.user, play_id)
+        except Episode.DoesNotExist:
+            return Response({"detail": "Episode play not found."}, status=HTTP.NOT_FOUND)
+        return Response(status=HTTP.NO_CONTENT)
 
 
 def _state_error(detail, code, status, **extra):

@@ -39,7 +39,7 @@ from app.models import (
 )
 from app.providers import services
 from app.request_timing import boundary
-from app.services import metadata_resolution
+from app.services import bulk_episode_tracking, metadata_resolution
 from app.services.completion import select_preferred_activity_entry
 from app.services.episode_coordinates import (
     InvalidEpisodeCoordinateError,
@@ -1604,3 +1604,158 @@ def episode_bulk_save(request):
         gettext("Adding plays to %(value_1)s episodes.") % {"value_1": episode_count},
     )
     return redirect(helpers.safe_return_url(request, request.POST.get("return_url")))
+
+
+def _parse_optional_int(value):
+    """Parse an optional integer POST field, returning None if absent or invalid."""
+    if value in (None, ""):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _render_episode_plays_log_response(
+    request,
+    *,
+    source,
+    media_id,
+    library_media_type,
+    season_number,
+    total_episodes,
+    toast_message,
+    toast_type="success",
+    error_message="",
+    error_play_id=None,
+):
+    """Render the refreshed episode plays log fragment with an HTMX toast."""
+    selected_season = request.POST.get("selected_season", "all")
+    sort_order = request.POST.get("sort_order", "season")
+    if sort_order not in {"season", "recent"}:
+        sort_order = "season"
+
+    log = bulk_episode_tracking.build_episode_plays_log(
+        request.user,
+        source=source,
+        media_id=media_id,
+        library_media_type=library_media_type,
+        season_number=season_number,
+        total_episodes=total_episodes,
+    )
+    response = render(
+        request,
+        "app/components/episode_plays_log.html",
+        {
+            "episode_plays_log": log,
+            "TRACK_TIME": settings.TRACK_TIME,
+            "selected_season": selected_season,
+            "sort_order": sort_order,
+            "episode_play_error": error_message,
+            "episode_play_error_id": error_play_id,
+        },
+    )
+    if toast_message:
+        response["HX-Trigger"] = json.dumps(
+            {"showToast": {"message": toast_message, "type": toast_type}},
+        )
+    response["Cache-Control"] = "no-cache, no-store, must-revalidate"
+    return response
+
+
+@require_POST
+def episode_play_update_date(request, play_id):
+    """Update the watched date of one logged episode play from the Episode Plays tab."""
+    raw_end_date = (
+        ""
+        if request.POST.get("clear_date") == "1"
+        else request.POST.get("end_date", "")
+    )
+    season_scope = _parse_optional_int(request.POST.get("scope_season_number"))
+    total_episodes = _parse_optional_int(request.POST.get("total_episodes"))
+    library_media_type = request.POST.get("library_media_type", "")
+
+    try:
+        episode = bulk_episode_tracking.update_episode_play_date(
+            request.user,
+            play_id,
+            raw_end_date,
+        )
+    except Episode.DoesNotExist:
+        return HttpResponse(status=404)
+    except ValueError as error:
+        if request.headers.get("HX-Request"):
+            episode_row = (
+                Episode.objects.filter(pk=play_id, related_season__user=request.user)
+                .select_related("related_season__item")
+                .first()
+            )
+            if episode_row is None:
+                return HttpResponse(status=404)
+            return _render_episode_plays_log_response(
+                request,
+                source=episode_row.related_season.item.source,
+                media_id=episode_row.related_season.item.media_id,
+                library_media_type=library_media_type,
+                season_number=season_scope,
+                total_episodes=total_episodes,
+                toast_message=str(error),
+                toast_type="error",
+                error_message=str(error),
+                error_play_id=play_id,
+            )
+        return HttpResponseBadRequest(str(error))
+
+    season_item = episode.related_season.item
+    s_num = episode.item.season_number if episode.item and episode.item.season_number is not None else 0
+    e_num = episode.item.episode_number if episode.item and episode.item.episode_number is not None else 0
+    code = f"S{s_num:02d}E{e_num:02d}"
+    toast = (
+        gettext("Updated %(code)s watch date.") % {"code": code}
+        if episode.end_date is not None
+        else gettext("Cleared %(code)s watch date.") % {"code": code}
+    )
+
+    if request.headers.get("HX-Request"):
+        return _render_episode_plays_log_response(
+            request,
+            source=season_item.source,
+            media_id=season_item.media_id,
+            library_media_type=library_media_type,
+            season_number=season_scope,
+            total_episodes=total_episodes,
+            toast_message=toast,
+        )
+
+    messages.success(request, toast)
+    return helpers.redirect_back(request)
+
+
+@require_POST
+def episode_play_delete(request, play_id):
+    """Delete one logged episode play from the Episode Plays tab."""
+    season_scope = _parse_optional_int(request.POST.get("scope_season_number"))
+    total_episodes = _parse_optional_int(request.POST.get("total_episodes"))
+    library_media_type = request.POST.get("library_media_type", "")
+
+    try:
+        info = bulk_episode_tracking.delete_episode_play(request.user, play_id)
+    except Episode.DoesNotExist:
+        return HttpResponse(status=404)
+
+    code = f"S{info['season_number']:02d}E{info['episode_number']:02d}"
+    toast = gettext("Deleted %(code)s play.") % {"code": code}
+
+    if request.headers.get("HX-Request"):
+        return _render_episode_plays_log_response(
+            request,
+            source=info["source"],
+            media_id=info["media_id"],
+            library_media_type=library_media_type or info["library_media_type"],
+            season_number=season_scope,
+            total_episodes=total_episodes,
+            toast_message=toast,
+        )
+
+    messages.success(request, toast)
+    return helpers.redirect_back(request)
