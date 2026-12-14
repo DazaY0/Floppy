@@ -20,7 +20,7 @@
       {% if provider_slug == 'mal' %}{% include "users/providers/mal_sync.html" %}{% elif provider_slug == 'jellyfin' or provider_slug == 'emby' or provider_slug == 'kodi' %}{% include "users/providers/integration_content.html" %}{% else %}{% include "users/providers/outbound_sync.html" %}{% endif %}
     {% elif provider_tab == 'activity' %}
       {% if provider_slug == 'plex' %}{% include "users/providers/integration_content.html" %}{% endif %}
-      {% include "users/providers/integration_activity.html" %}
+      {% if provider_page.contentOwner != 'react' or provider_slug != 'anilist' %}{% include "users/providers/integration_activity.html" %}{% endif %}
       {% if provider.import %}{% include "users/components/import_activity_loader.html" %}{% endif %}
       {% if provider_slug == 'mal' %}{% include "users/providers/mal_sync.html" %}{% endif %}
       {% if provider_slug == 'tmdb' or provider_slug == 'wetrakr' %}{% include "users/providers/outbound_sync.html" %}{% endif %}

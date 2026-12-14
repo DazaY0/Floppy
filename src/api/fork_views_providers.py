@@ -985,44 +985,58 @@ class MetadataReviewReferenceView(drf_views.APIView):
         return _call(request, match_reference_status, reference_id, action)
 
 
-def _game_reference(request, reference_id):
-    from app.models import MediaTypes
+def _mappable_reference(request, reference_id):
     from integrations.models import ExternalReference
+    from integrations.views import MAPPABLE_REFERENCE_TYPES
 
     return (
         ExternalReference.objects.filter(
             pk=reference_id,
             user=request.user,
-            media_type=MediaTypes.GAME.value,
+            media_type__in=MAPPABLE_REFERENCE_TYPES,
         )
         .select_related("matched_item", "corrected_item")
         .first()
     )
 
 
+def _reference_provider_choice(request, reference):
+    from app.services import metadata_resolution
+    from integrations.views import _reference_map_providers
+
+    providers = _reference_map_providers(request.user, reference.media_type)
+    provider = request.query_params.get("provider") or _json_body(request).get("provider")
+    if provider not in providers:
+        provider = providers[0]
+    return provider, [
+        {"value": key, "label": metadata_resolution.metadata_provider_label(key)}
+        for key in providers
+    ]
+
+
 # /api/v1/metadata-review/references/<reference_id>/candidates/
 class MetadataReviewReferenceCandidatesView(drf_views.APIView):
-    """Search IGDB for a manual game match for an unmatched reference."""
+    """Search a supported provider for a manual match for an unmatched reference."""
 
     @extend_schema(responses={200: OpenApiTypes.OBJECT})
     def get(self, request, reference_id):
-        """Query: q."""
-        from app.models import MediaTypes, Sources
+        """Query: q, provider."""
         from app.providers import services
         from integrations.views import _match_candidate_rows
 
-        reference = _game_reference(request, reference_id)
+        reference = _mappable_reference(request, reference_id)
         if reference is None:
             return Response({"detail": "Not found."}, status=HTTP.NOT_FOUND)
+        provider, providers = _reference_provider_choice(request, reference)
         query = (request.query_params.get("q") or "").strip()
         candidates = []
         if query:
             try:
                 results = services.search(
-                    MediaTypes.GAME.value,
+                    reference.media_type,
                     query,
                     1,
-                    source=Sources.IGDB.value,
+                    source=provider,
                     user=request.user,
                 )
             except services.ProviderAPIError as error:
@@ -1042,7 +1056,8 @@ class MetadataReviewReferenceCandidatesView(drf_views.APIView):
         return Response(
             {
                 "reference": _reference_row(reference),
-                "provider": Sources.IGDB.value,
+                "provider": provider,
+                "providers": providers,
                 "query": query,
                 "candidates": candidates,
             },
@@ -1052,12 +1067,11 @@ class MetadataReviewReferenceCandidatesView(drf_views.APIView):
 
 # /api/v1/metadata-review/references/<reference_id>/map/
 class MetadataReviewReferenceMapView(drf_views.APIView):
-    """Pin a game external reference to a chosen IGDB game."""
+    """Pin an unmatched external reference to a chosen destination item."""
 
     @extend_schema(request=OpenApiTypes.OBJECT, responses={200: OpenApiTypes.OBJECT})
     def post(self, request, reference_id):
-        """Body: {"q", "destination_media_id", "note"}."""
-        from app.models import MediaTypes, Sources
+        """Body: {"q", "provider", "destination_media_id", "note"}."""
         from app.providers import services
         from integrations import external_references
         from integrations.views import (
@@ -1065,23 +1079,24 @@ class MetadataReviewReferenceMapView(drf_views.APIView):
             _match_destination_from_result,
         )
 
-        reference = _game_reference(request, reference_id)
+        reference = _mappable_reference(request, reference_id)
         if reference is None:
             return Response({"detail": "Not found."}, status=HTTP.NOT_FOUND)
+        provider, _ = _reference_provider_choice(request, reference)
         body = _json_body(request)
         query = str(body.get("q") or "").strip()
         destination_media_id = str(body.get("destination_media_id") or "").strip()
         if not query or not destination_media_id:
             return Response(
-                {"detail": "Choose a valid game match."},
+                {"detail": "Choose a valid match."},
                 status=HTTP.BAD_REQUEST,
             )
         try:
             results = services.search(
-                MediaTypes.GAME.value,
+                reference.media_type,
                 query,
                 1,
-                source=Sources.IGDB.value,
+                source=provider,
                 user=request.user,
             ).get("results", [])
         except services.ProviderAPIError as error:
@@ -1100,15 +1115,15 @@ class MetadataReviewReferenceMapView(drf_views.APIView):
         destination = (
             _match_destination_from_result(
                 chosen["result"],
-                MediaTypes.GAME.value,
-                Sources.IGDB.value,
+                reference.media_type,
+                provider,
             )
             if chosen
             else None
         )
         if destination is None:
             return Response(
-                {"detail": "Choose a valid game match."},
+                {"detail": "Choose a valid match."},
                 status=HTTP.BAD_REQUEST,
             )
         external_references.save_correction(

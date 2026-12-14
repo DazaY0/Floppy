@@ -7,6 +7,13 @@
     <div data-provider-root data-props-id="provider-page-props" x-ignore hx-disable>
       {% include "users/providers/provider_legacy.html" %}
     </div>
+    {% if provider_slug == 'anilist' and provider_tab == 'activity' %}
+      {% if match_review_references or match_saved_references %}
+        <div class="mt-6 space-y-6">
+          {% include "users/providers/integration_activity.html" %}
+        </div>
+      {% endif %}
+    {% endif %}
   {% else %}
     <div class="provider-page">
       {{ provider_page|json_script:"provider-page-props" }}

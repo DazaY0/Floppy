@@ -11,9 +11,10 @@ import app
 from app import helpers as app_helpers
 from app.models import MediaTypes, Sources, Status
 from app.providers import credentials, services
-from integrations import import_progress
+from integrations import external_references, import_progress
 from integrations.imports import helpers
 from integrations.imports.helpers import MediaImportError, MediaImportUnexpectedError
+from integrations.models import ExternalReferenceReviewStatus
 
 logger = logging.getLogger(__name__)
 
@@ -139,6 +140,7 @@ class AniListImporter:
                     isCustomList
                     entries {
                         media{
+                            id
                             title {
                                 userPreferred
                             }
@@ -173,6 +175,7 @@ class AniListImporter:
                     isCustomList
                     entries {
                         media{
+                            id
                             title {
                                 userPreferred
                             }
@@ -276,18 +279,59 @@ class AniListImporter:
 
     def _process_entry(self, content, media_type):
         """Process a single entry from AniList."""
-        if content["media"]["idMal"] is None:
-            title = content["media"]["title"]["userPreferred"]
-            self.warnings.append(f"{title}: No matching MAL ID.")
+        media = content["media"]
+        anilist_id = media.get("id")
+        title = media["title"]["userPreferred"]
+        reference = (
+            external_references.lookup_anilist_reference(
+                self.user,
+                self.username,
+                anilist_id,
+                media_type,
+            )
+            if anilist_id is not None
+            else None
+        )
+        decision = external_references.saved_decision(reference)
+        if decision and decision["ignored"]:
             return
+
+        target_item = decision["target"] if decision else None
+        if target_item is not None:
+            source = target_item.source
+            media_id = target_item.media_id
+        else:
+            if media["idMal"] is None:
+                if anilist_id is not None:
+                    external_references.save_observation(
+                        self.user,
+                        "anilist",
+                        external_references.anilist_source_account(self.username),
+                        "anilist_media_id",
+                        anilist_id,
+                        media_type,
+                        matched_item=None,
+                        metadata={"title": title},
+                        needs_review=True,
+                    )
+                self.warnings.append(f"{title}: No matching MAL ID.")
+                return
+            if (
+                reference is not None
+                and reference.review_status
+                == ExternalReferenceReviewStatus.NEEDS_REVIEW.value
+            ):
+                reference.delete()
+            source = Sources.MAL.value
+            media_id = str(media["idMal"])
 
         # Check if we should process this entry based on mode
         if not helpers.should_process_media(
             self.existing_media,
             self.to_delete,
             media_type,
-            Sources.MAL.value,
-            str(content["media"]["idMal"]),
+            source,
+            media_id,
             self.mode,
             deleted_media=self.deleted_media,
         ):
@@ -298,22 +342,25 @@ class AniListImporter:
         else:
             status = content["status"].capitalize()
 
-        item, _ = helpers.get_or_create_item_across_buckets(
-            user=self.user,
-            media_id=str(content["media"]["idMal"]),
-            source=Sources.MAL.value,
-            media_type=media_type,
-            defaults={
-                **app.models.Item.title_fields_from_metadata(
-                    {
-                        "title": content["media"]["title"]["userPreferred"],
-                        "localized_title": content["media"]["title"]["userPreferred"],
-                        "original_title": None,
-                    },
-                ),
-                "image": content["media"]["coverImage"]["large"],
-            },
-        )
+        if target_item is not None:
+            item = target_item
+        else:
+            item, _ = helpers.get_or_create_item_across_buckets(
+                user=self.user,
+                media_id=media_id,
+                source=source,
+                media_type=media_type,
+                defaults={
+                    **app.models.Item.title_fields_from_metadata(
+                        {
+                            "title": title,
+                            "localized_title": title,
+                            "original_title": None,
+                        },
+                    ),
+                    "image": media["coverImage"]["large"],
+                },
+            )
         model = apps.get_model(app_label="app", model_name=media_type)
         updated_at = (
             timezone.now()

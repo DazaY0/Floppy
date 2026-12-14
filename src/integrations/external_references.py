@@ -144,6 +144,24 @@ def lookup_nintendo_reference(user, account, title_id):
     )
 
 
+def anilist_source_account(username=None):
+    """Return the stable AniList account scope for one user."""
+    return str(username or "").strip().lower()
+
+
+def lookup_anilist_reference(user, username, anilist_id, media_type):
+    """Find a saved manual decision for one AniList media ID."""
+    return lookup_reference(
+        user,
+        "anilist",
+        anilist_source_account(username),
+        "anilist_media_id",
+        anilist_id,
+        media_type,
+        include_show_for_episode=False,
+    )
+
+
 def _reference_queryset(
     user,
     integration,
@@ -226,17 +244,27 @@ def lookup_plex_reference(user, account, metadata, media_type, *, payload=None):
     return None
 
 
+ALLOWED_REFERENCE_SOURCES = {
+    MediaTypes.GAME.value: (Sources.IGDB.value,),
+    MediaTypes.ANIME.value: (Sources.MAL.value,),
+    MediaTypes.MANGA.value: (
+        Sources.MAL.value,
+        Sources.MANGAUPDATES.value,
+        Sources.MANGABAKA.value,
+    ),
+}
+
+
 def reference_target(reference):
     """Return a valid corrected/current target, if the decision has one."""
     if not reference or reference.review_status == ExternalReferenceReviewStatus.IGNORED:
         return None
     target = reference.corrected_item or reference.matched_item
-    expected_source = (
-        Sources.IGDB.value
-        if reference.media_type == MediaTypes.GAME.value
-        else Sources.TMDB.value
+    allowed_sources = ALLOWED_REFERENCE_SOURCES.get(
+        reference.media_type,
+        (Sources.TMDB.value,),
     )
-    if not target or target.source != expected_source:
+    if not target or target.source not in allowed_sources:
         return None
     expected_type = (
         MediaTypes.EPISODE.value

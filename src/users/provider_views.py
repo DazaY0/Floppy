@@ -14,6 +14,7 @@ from django.utils.translation import gettext as _
 from django.views.decorators.http import require_GET, require_POST
 
 from app.log_safety import redact_secrets
+from integrations.models import ExternalReference, ExternalReferenceReviewStatus
 from users import metadata_views, provider_forms, provider_guides, provider_ui, views
 from users.provider_catalog import (
     ACCOUNT_IMPORTS,
@@ -273,6 +274,28 @@ def provider_detail(request, slug):
             views.integrations_context(
                 request, slug, refresh_plex=tab not in {"import", "activity"}
             )
+        )
+    elif tab == "activity" and slug == "anilist":
+        context["match_review_references"] = list(
+            ExternalReference.objects.filter(
+                user=request.user,
+                integration="anilist",
+                review_status=ExternalReferenceReviewStatus.NEEDS_REVIEW.value,
+            )
+            .select_related("matched_item", "corrected_item")
+            .order_by("-updated_at")[:100]
+        )
+        context["match_saved_references"] = list(
+            ExternalReference.objects.filter(
+                user=request.user,
+                integration="anilist",
+                review_status__in=(
+                    ExternalReferenceReviewStatus.CORRECTED.value,
+                    ExternalReferenceReviewStatus.IGNORED.value,
+                ),
+            )
+            .select_related("matched_item", "corrected_item")
+            .order_by("-updated_at")[:100]
         )
     if tab == "connection" and slug == "audiobookshelf":
         account = context.get("audiobookshelf_account")

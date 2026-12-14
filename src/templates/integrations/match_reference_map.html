@@ -3,7 +3,13 @@
 {% load i18n %}
 
 {% block title %}
-  {% translate "Map game" %} - {{ reference_title }}
+  {% if reference.media_type == 'anime' %}
+    {% translate "Map anime" %} - {{ reference_title }}
+  {% elif reference.media_type == 'manga' %}
+    {% translate "Map manga" %} - {{ reference_title }}
+  {% else %}
+    {% translate "Map game" %} - {{ reference_title }}
+  {% endif %}
 {% endblock title %}
 
 {% block content %}
@@ -14,10 +20,18 @@
         {% include "app/icons/chevron-left.svg" with classes="w-4 h-4" %}
         {% translate "Back" %}
       </a>
-      <h1 class="text-3xl font-bold mb-2">{% translate "Map game" %}</h1>
+      <h1 class="text-3xl font-bold mb-2">
+        {% if reference.media_type == 'anime' %}
+          {% translate "Map anime" %}
+        {% elif reference.media_type == 'manga' %}
+          {% translate "Map manga" %}
+        {% else %}
+          {% translate "Map game" %}
+        {% endif %}
+      </h1>
       <p class="text-[var(--color-text-muted)]">
-        {% blocktranslate trimmed with title=reference_title identity=reference.external_identity provider=provider_label %}
-          Choose the {{ provider }} game for “{{ title }}” ({{ identity }}). Future syncs will use this match.
+        {% blocktranslate trimmed with title=reference_title identity=reference.external_identity provider=provider_label media=media_label %}
+          Choose the {{ provider }} {{ media }} for “{{ title }}” ({{ identity }}). Future syncs will use this match.
         {% endblocktranslate %}
       </p>
       {% if reference.corrected_item %}
@@ -31,9 +45,18 @@
 
     <section class="space-y-4">
       <form method="get" class="flex flex-wrap gap-2">
+        {% if providers|length > 1 %}
+          <select name="provider"
+                  aria-label="{% translate "Provider" %}"
+                  class="h-10 rounded-md border border-[var(--color-surface-border)] bg-[var(--color-surface)] px-3 text-sm text-[var(--color-text)]">
+            {% for key, label in providers %}
+              <option value="{{ key }}" {% if key == provider %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        {% endif %}
         <input name="q"
                value="{{ query }}"
-               placeholder="{% translate "Search games" %}"
+               placeholder="{% if reference.media_type == 'anime' %}{% translate "Search anime" %}{% elif reference.media_type == 'manga' %}{% translate "Search manga" %}{% else %}{% translate "Search games" %}{% endif %}"
                class="h-10 min-w-0 flex-1 rounded-md border border-[var(--color-surface-border)] bg-[var(--color-surface)] px-3 text-sm text-[var(--color-text)]">
         {% button _("Search") "primary" "base" submit=True %}
       </form>
@@ -45,6 +68,7 @@
                   class="flex items-center justify-between gap-4 rounded-lg bg-[var(--color-surface-strong)] px-4 py-3">
               {% csrf_token %}
               <input type="hidden" name="q" value="{{ query }}">
+              <input type="hidden" name="provider" value="{{ provider }}">
               <input type="hidden"
                      name="destination_media_id"
                      value="{{ candidate.media_id }}">
@@ -55,7 +79,13 @@
               </span>
               <button type="submit"
                       class="shrink-0 inline-flex items-center rounded-md border border-[var(--color-surface-border)] bg-[var(--color-surface)] px-4 py-2 text-sm text-[var(--color-text)] shadow-sm transition-colors hover:bg-[var(--color-surface-muted)] cursor-pointer">
-                {% translate "Map to this game" %}
+                {% if reference.media_type == 'anime' %}
+                  {% translate "Map to this anime" %}
+                {% elif reference.media_type == 'manga' %}
+                  {% translate "Map to this manga" %}
+                {% else %}
+                  {% translate "Map to this game" %}
+                {% endif %}
               </button>
             </form>
           {% empty %}

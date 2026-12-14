@@ -2594,6 +2594,8 @@ class ExternalReference(models.Model):
             ("movie", "Movie"),
             ("episode", "Episode"),
             ("game", "Game"),
+            ("anime", "Anime"),
+            ("manga", "Manga"),
         ),
     )
     matched_item = models.ForeignKey(

@@ -610,6 +610,95 @@ class MetadataReviewTests(FloppyApiTestCase):
             self.assertEqual(res.status_code, HTTP.NOT_FOUND)
 
     @patch("app.providers.services.search")
+    def test_anilist_reference_manual_map_api(self, search):
+        search.return_value = {
+            "results": [
+                {
+                    "media_id": "151349",
+                    "title": "Solo Webtoon",
+                    "year": 2020,
+                    "image": "https://example.com/solo.jpg",
+                },
+            ],
+        }
+        manga_ref = ExternalReference.objects.create(
+            user=self.user1,
+            integration="anilist",
+            source_account="myuser",
+            external_namespace="anilist_media_id",
+            external_identity="202",
+            media_type="manga",
+            metadata={"title": "Solo Webtoon"},
+            review_status=ExternalReferenceReviewStatus.NEEDS_REVIEW.value,
+        )
+        anime_ref = ExternalReference.objects.create(
+            user=self.user1,
+            integration="anilist",
+            source_account="myuser",
+            external_namespace="anilist_media_id",
+            external_identity="101",
+            media_type="anime",
+            metadata={"title": "Unmatched Donghua"},
+            review_status=ExternalReferenceReviewStatus.NEEDS_REVIEW.value,
+        )
+
+        # Empty query returns available providers without hitting upstream search.
+        empty = self.call_api(
+            "get",
+            "api_metadata_review_reference_candidates",
+            headers=self.auth_headers,
+            args=(manga_ref.pk,),
+        )
+        self.assertEqual(empty.status_code, HTTP.OK)
+        provider_values = [row["value"] for row in empty.json()["providers"]]
+        self.assertIn("mangaupdates", provider_values)
+        self.assertEqual(empty.json()["candidates"], [])
+        search.assert_not_called()
+
+        anime_empty = self.call_api(
+            "get",
+            "api_metadata_review_reference_candidates",
+            headers=self.auth_headers,
+            args=(anime_ref.pk,),
+        )
+        self.assertEqual(anime_empty.status_code, HTTP.OK)
+        self.assertEqual(anime_empty.json()["provider"], "mal")
+
+        candidates = self.call_api(
+            "get",
+            "api_metadata_review_reference_candidates",
+            headers=self.auth_headers,
+            args=(manga_ref.pk,),
+            params={"q": "Solo Webtoon", "provider": "mangaupdates"},
+        )
+        self.assertEqual(candidates.status_code, HTTP.OK)
+        self.assertEqual(candidates.json()["provider"], "mangaupdates")
+        self.assertEqual(
+            [row["media_id"] for row in candidates.json()["candidates"]],
+            ["151349"],
+        )
+
+        mapped = self.call_api(
+            "post",
+            "api_metadata_review_reference_map",
+            headers=self.auth_headers,
+            args=(manga_ref.pk,),
+            payload={
+                "q": "Solo Webtoon",
+                "provider": "mangaupdates",
+                "destination_media_id": "151349",
+            },
+        )
+        self.assertEqual(mapped.status_code, HTTP.OK)
+        manga_ref.refresh_from_db()
+        self.assertEqual(
+            manga_ref.review_status,
+            ExternalReferenceReviewStatus.CORRECTED.value,
+        )
+        self.assertEqual(manga_ref.corrected_item.source, "mangaupdates")
+        self.assertEqual(manga_ref.corrected_item.media_id, "151349")
+
+    @patch("app.providers.services.search")
     def test_candidates_search_and_empty_query(self, search):
         search.return_value = {"results": [{"media_id": 5, "title": "Found", "year": 2001}, {"title": "no id"}]}
         item = self.items_by_type["movie"][0]

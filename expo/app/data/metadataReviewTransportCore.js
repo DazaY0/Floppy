@@ -64,11 +64,11 @@ export function createRemoteMetadataReviewActions(request) {
     mode: 'server',
     queue: () => request(BASE),
     reference: (referenceId, action) => send('POST', `${BASE}references/${encodeURIComponent(referenceId)}/`, { action }),
-    referenceCandidates: (referenceId, { q } = {}) => request(`${BASE}references/${encodeURIComponent(referenceId)}/candidates/`, {
-      query: q ? { q } : {},
+    referenceCandidates: (referenceId, { q, provider } = {}) => request(`${BASE}references/${encodeURIComponent(referenceId)}/candidates/`, {
+      query: Object.fromEntries(Object.entries({ q, provider }).filter(([, value]) => value)),
     }),
-    mapReference: (referenceId, { q, destinationMediaId, note } = {}) => send('POST', `${BASE}references/${encodeURIComponent(referenceId)}/map/`, {
-      q, destination_media_id: destinationMediaId, note: note || '',
+    mapReference: (referenceId, { q, provider, destinationMediaId, note } = {}) => send('POST', `${BASE}references/${encodeURIComponent(referenceId)}/map/`, {
+      q, ...(provider ? { provider } : {}), destination_media_id: destinationMediaId, note: note || '',
     }),
     candidates: (itemId, { q, provider } = {}) => request(item(itemId, 'candidates/'), {
       query: Object.fromEntries(Object.entries({ q, provider }).filter(([, value]) => value)),

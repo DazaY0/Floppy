@@ -5,19 +5,23 @@ from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase, tag
+from django.urls import reverse
 
 from app.models import (
     Anime,
     DeletedMedia,
+    Item,
     Manga,
     MediaTypes,
     Sources,
     Status,
 )
+from integrations import external_references
 from integrations.imports import (
     anilist,
     helpers,
 )
+from integrations.models import ExternalReference, ExternalReferenceReviewStatus
 
 mock_path = Path(__file__).resolve().parent.parent / "mock_data"
 app_mock_path = (
@@ -152,3 +156,365 @@ class ImportAniList(TestCase):
             "new",
             "fhdsufdsu",
         )
+
+    @staticmethod
+    def _anilist_entry(
+        *,
+        anilist_id,
+        title,
+        id_mal=None,
+        status="COMPLETED",
+        score=8.5,
+        progress=12,
+        repeat=0,
+        notes="",
+        episodes=12,
+    ):
+        return {
+            "media": {
+                "id": anilist_id,
+                "title": {"userPreferred": title},
+                "coverImage": {"large": "https://example.com/cover.jpg"},
+                "idMal": id_mal,
+                "episodes": episodes,
+                "chapters": None,
+            },
+            "status": status,
+            "score": score,
+            "progress": progress,
+            "startedAt": {"year": 2025, "month": 1, "day": 2},
+            "completedAt": {"year": 2025, "month": 1, "day": 10},
+            "updatedAt": 1736510400,
+            "repeat": repeat,
+            "notes": notes,
+        }
+
+    @patch("requests.Session.post")
+    def test_unmatched_entries_queue_for_review_and_matched_entries_do_not(
+        self,
+        mock_request,
+    ):
+        """Only entries missing idMal create needs_review ExternalReferences."""
+        mock_request.return_value.json.return_value = {
+            "data": {
+                "anime": {
+                    "lists": [
+                        {
+                            "isCustomList": False,
+                            "entries": [
+                                self._anilist_entry(
+                                    anilist_id=100,
+                                    title="Matched Anime",
+                                    id_mal=999,
+                                ),
+                                self._anilist_entry(
+                                    anilist_id=101,
+                                    title="Unmatched Donghua",
+                                    id_mal=None,
+                                ),
+                            ],
+                        }
+                    ]
+                },
+                "manga": {
+                    "lists": [
+                        {
+                            "isCustomList": False,
+                            "entries": [
+                                self._anilist_entry(
+                                    anilist_id=202,
+                                    title="Solo Webtoon",
+                                    id_mal=None,
+                                    progress=45,
+                                )
+                            ],
+                        }
+                    ]
+                },
+            }
+        }
+
+        counts, warnings = anilist.importer(None, self.user, "new", "MyUser")
+
+        self.assertEqual(counts["anime"], 1)
+        self.assertEqual(counts.get("manga", 0), 0)
+        self.assertIn("Unmatched Donghua: No matching MAL ID.", warnings)
+        self.assertIn("Solo Webtoon: No matching MAL ID.", warnings)
+
+        refs = list(
+            ExternalReference.objects.filter(
+                user=self.user,
+                integration="anilist",
+            ).order_by("media_type")
+        )
+        self.assertEqual(len(refs), 2)
+        self.assertEqual(
+            [(r.media_type, r.source_account, r.external_identity, r.review_status) for r in refs],
+            [
+                ("anime", "myuser", "101", ExternalReferenceReviewStatus.NEEDS_REVIEW.value),
+                ("manga", "myuser", "202", ExternalReferenceReviewStatus.NEEDS_REVIEW.value),
+            ],
+        )
+        self.assertEqual(refs[0].metadata["title"], "Unmatched Donghua")
+        self.assertEqual(refs[1].metadata["title"], "Solo Webtoon")
+
+    @patch("requests.Session.post")
+    def test_manual_remap_imports_anime_and_manga_without_mal_id(self, mock_request):
+        """Saved manual remaps import unmatched AniList entries onto target items."""
+        anime_target = Item.objects.create(
+            media_id="5114",
+            source=Sources.MAL.value,
+            media_type=MediaTypes.ANIME.value,
+            title="Fullmetal Alchemist: Brotherhood",
+        )
+        manga_target = Item.objects.create(
+            media_id="151349",
+            source=Sources.MANGAUPDATES.value,
+            media_type=MediaTypes.MANGA.value,
+            title="Solo Webtoon",
+        )
+        anime_ref = external_references.save_observation(
+            self.user,
+            "anilist",
+            "myuser",
+            "anilist_media_id",
+            101,
+            MediaTypes.ANIME.value,
+            matched_item=None,
+            metadata={"title": "Unmatched Donghua"},
+            needs_review=True,
+        )
+        manga_ref = external_references.save_observation(
+            self.user,
+            "anilist",
+            "myuser",
+            "anilist_media_id",
+            202,
+            MediaTypes.MANGA.value,
+            matched_item=None,
+            metadata={"title": "Solo Webtoon"},
+            needs_review=True,
+        )
+        external_references.save_correction(
+            [anime_ref.pk],
+            user=self.user,
+            destination=anime_target,
+        )
+        external_references.save_correction(
+            [manga_ref.pk],
+            user=self.user,
+            destination=manga_target,
+        )
+
+        mock_request.return_value.json.return_value = {
+            "data": {
+                "anime": {
+                    "lists": [
+                        {
+                            "isCustomList": False,
+                            "entries": [
+                                self._anilist_entry(
+                                    anilist_id=101,
+                                    title="Unmatched Donghua",
+                                    id_mal=None,
+                                    score=9,
+                                    progress=64,
+                                    notes="great",
+                                )
+                            ],
+                        }
+                    ]
+                },
+                "manga": {
+                    "lists": [
+                        {
+                            "isCustomList": False,
+                            "entries": [
+                                self._anilist_entry(
+                                    anilist_id=202,
+                                    title="Solo Webtoon",
+                                    id_mal=None,
+                                    status="CURRENT",
+                                    score=8,
+                                    progress=45,
+                                )
+                            ],
+                        }
+                    ]
+                },
+            }
+        }
+
+        counts, warnings = anilist.importer(None, self.user, "new", "MYUSER")
+
+        self.assertEqual(warnings, "")
+        self.assertEqual(counts["anime"], 1)
+        self.assertEqual(counts["manga"], 1)
+        anime_row = Anime.objects.get(user=self.user, item=anime_target)
+        self.assertEqual(anime_row.progress, 64)
+        self.assertEqual(anime_row.score, 9)
+        self.assertEqual(anime_row.notes, "great")
+        manga_row = Manga.objects.get(user=self.user, item=manga_target)
+        self.assertEqual(manga_row.progress, 45)
+        self.assertEqual(manga_row.status, Status.IN_PROGRESS.value)
+
+    @patch("requests.Session.post")
+    def test_ignored_entry_silences_warning_and_later_mal_id_clears_review(
+        self,
+        mock_request,
+    ):
+        """Ignored entries stay quiet and newly matched entries drop stale reviews."""
+        ExternalReference.objects.create(
+            user=self.user,
+            integration="anilist",
+            source_account="myuser",
+            external_namespace="anilist_media_id",
+            external_identity="101",
+            media_type=MediaTypes.ANIME.value,
+            metadata={"title": "Ignored Title"},
+            review_status=ExternalReferenceReviewStatus.IGNORED.value,
+        )
+        stale_ref = ExternalReference.objects.create(
+            user=self.user,
+            integration="anilist",
+            source_account="myuser",
+            external_namespace="anilist_media_id",
+            external_identity="202",
+            media_type=MediaTypes.MANGA.value,
+            metadata={"title": "Now Matched Manga"},
+            review_status=ExternalReferenceReviewStatus.NEEDS_REVIEW.value,
+        )
+        mock_request.return_value.json.return_value = {
+            "data": {
+                "anime": {
+                    "lists": [
+                        {
+                            "isCustomList": False,
+                            "entries": [
+                                self._anilist_entry(
+                                    anilist_id=101,
+                                    title="Ignored Title",
+                                    id_mal=None,
+                                )
+                            ],
+                        }
+                    ]
+                },
+                "manga": {
+                    "lists": [
+                        {
+                            "isCustomList": False,
+                            "entries": [
+                                self._anilist_entry(
+                                    anilist_id=202,
+                                    title="Now Matched Manga",
+                                    id_mal=777,
+                                    progress=10,
+                                )
+                            ],
+                        }
+                    ]
+                },
+            }
+        }
+
+        counts, warnings = anilist.importer(None, self.user, "new", "myuser")
+
+        self.assertEqual(warnings, "")
+        self.assertEqual(counts.get("anime", 0), 0)
+        self.assertEqual(counts["manga"], 1)
+        self.assertFalse(ExternalReference.objects.filter(pk=stale_ref.pk).exists())
+        self.assertTrue(
+            Manga.objects.filter(
+                user=self.user,
+                item__source=Sources.MAL.value,
+                item__media_id="777",
+            ).exists()
+        )
+
+    @patch("app.providers.services.search")
+    def test_anilist_activity_and_match_reference_map_web_flow(self, mock_search):
+        """AniList Activity tab lists unmatched items and web remap saves provider picks."""
+        self.client.force_login(self.user)
+        anime_ref = ExternalReference.objects.create(
+            user=self.user,
+            integration="anilist",
+            source_account="myuser",
+            external_namespace="anilist_media_id",
+            external_identity="101",
+            media_type=MediaTypes.ANIME.value,
+            metadata={"title": "Unmatched Donghua"},
+            review_status=ExternalReferenceReviewStatus.NEEDS_REVIEW.value,
+        )
+        manga_ref = ExternalReference.objects.create(
+            user=self.user,
+            integration="anilist",
+            source_account="myuser",
+            external_namespace="anilist_media_id",
+            external_identity="202",
+            media_type=MediaTypes.MANGA.value,
+            metadata={"title": "Solo Webtoon"},
+            review_status=ExternalReferenceReviewStatus.NEEDS_REVIEW.value,
+        )
+
+        activity = self.client.get(
+            f"{reverse('provider_detail', args=['anilist'])}?tab=activity"
+        )
+        self.assertEqual(activity.status_code, 200)
+        self.assertContains(activity, "Matching review")
+        self.assertContains(activity, "Map anime")
+        self.assertContains(activity, "Map manga")
+        self.assertContains(activity, reverse("match_reference_map", args=[anime_ref.pk]))
+        self.assertContains(activity, reverse("match_reference_map", args=[manga_ref.pk]))
+
+        mock_search.return_value = {
+            "results": [
+                {
+                    "media_id": "151349",
+                    "title": "Solo Webtoon",
+                    "year": 2020,
+                    "image": "https://example.com/solo.jpg",
+                }
+            ]
+        }
+        map_url = reverse("match_reference_map", args=[manga_ref.pk])
+        page = self.client.get(
+            map_url,
+            {"q": "Solo Webtoon", "provider": Sources.MANGAUPDATES.value},
+        )
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, "Map manga")
+        self.assertContains(page, "Solo Webtoon")
+        mock_search.assert_called_with(
+            MediaTypes.MANGA.value,
+            "Solo Webtoon",
+            1,
+            source=Sources.MANGAUPDATES.value,
+            user=self.user,
+        )
+
+        response = self.client.post(
+            map_url,
+            {
+                "q": "Solo Webtoon",
+                "provider": Sources.MANGAUPDATES.value,
+                "destination_media_id": "151349",
+            },
+        )
+        self.assertRedirects(
+            response,
+            f"{reverse('provider_detail', args=['anilist'])}?tab=activity",
+        )
+        manga_ref.refresh_from_db()
+        self.assertEqual(
+            manga_ref.review_status,
+            ExternalReferenceReviewStatus.CORRECTED.value,
+        )
+        self.assertEqual(manga_ref.corrected_item.source, Sources.MANGAUPDATES.value)
+        self.assertEqual(manga_ref.corrected_item.media_id, "151349")
+
+        updated_activity = self.client.get(
+            f"{reverse('provider_detail', args=['anilist'])}?tab=activity"
+        )
+        self.assertContains(updated_activity, "Saved match decisions")
+        self.assertContains(updated_activity, "→ Solo Webtoon")

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { SettingsCard } from '../settings/SettingsCard';
 import { Button } from '../ui/Button';
@@ -14,10 +14,12 @@ export const metadataReviewCopy = {
   empty: 'Nothing needs a match decision.',
   fix: 'Fix match',
   mapGame: 'Map game',
-  mapTitle: 'Map game',
-  mapIntro: 'Choose the IGDB game for “{title}”. Future syncs will use this match.',
-  mapChoose: 'Map to this game',
-  mapped: 'Game mapped. Future syncs will use this match.',
+  mapAnime: 'Map anime',
+  mapManga: 'Map manga',
+  mapTitle: 'Map match',
+  mapIntro: 'Choose the matching title for “{title}”. Future syncs will use this match.',
+  mapChoose: 'Map to this match',
+  mapped: 'Match saved. Future syncs will use this match.',
   edit: 'Edit',
   ignore: 'Ignore',
   remove: 'Remove',
@@ -55,11 +57,18 @@ export const metadataReviewCopy = {
 };
 
 const KIND = { matched: 'matched', suggested: 'suggested' };
+const MAPPABLE_MEDIA_TYPES = new Set(['game', 'anime', 'manga']);
+
+function mapActionLabel(mediaType, copy) {
+  if (mediaType === 'anime') return copy.mapAnime;
+  if (mediaType === 'manga') return copy.mapManga;
+  return copy.mapGame;
+}
 
 function ReferenceRow({ row, saved, copy, palette, buttonPalette, busy, onFix, onMap, onReference }) {
   const target = row.corrected || row.matched;
-  const isGame = row.media_type === 'game';
-  const identitySuffix = isGame && row.identity && row.title !== row.identity ? ` · ${row.identity}` : '';
+  const isMappable = MAPPABLE_MEDIA_TYPES.has(row.media_type);
+  const identitySuffix = isMappable && row.identity && row.title !== row.identity ? ` · ${row.identity}` : '';
   return <View style={[styles.reference, { borderColor: palette.border }]}>
     <View style={styles.referenceCopy}>
       <Text style={[styles.title, { color: palette.text }]} numberOfLines={2}>
@@ -69,7 +78,7 @@ function ReferenceRow({ row, saved, copy, palette, buttonPalette, busy, onFix, o
       {saved ? <Text style={[styles.copy, { color: palette.textMuted }]}>{row.review_status_label}</Text> : null}
     </View>
     <View style={styles.row}>
-      {isGame && onMap ? <Button label={saved ? copy.edit : copy.mapGame} tone="surface" disabled={busy}
+      {isMappable && onMap ? <Button label={saved ? copy.edit : mapActionLabel(row.media_type, copy)} tone="surface" disabled={busy}
         onPress={() => onMap(row)} palette={buttonPalette} /> : target ? <Button label={saved ? copy.edit : copy.fix} tone="surface" disabled={busy}
         onPress={() => onFix(target)} palette={buttonPalette} /> : null}
       <Button label={saved ? copy.remove : copy.ignore} tone="surface" disabled={busy}
@@ -79,10 +88,24 @@ function ReferenceRow({ row, saved, copy, palette, buttonPalette, busy, onFix, o
 }
 
 function MapReferenceFlow({ reference, copy, palette, buttonPalette, onSearch, onApply, onDone }) {
+  const [provider, setProvider] = useState('');
+  const [providers, setProviders] = useState([]);
   const [query, setQuery] = useState('');
   const [results, setResults] = useState(null);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    onSearch(reference.id, { q: '' })
+      .then(found => {
+        if (!active || !found) return;
+        if (found.provider) setProvider(found.provider);
+        if (Array.isArray(found.providers)) setProviders(found.providers);
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [onSearch, reference.id]);
 
   async function guard(kind, action) {
     if (busy) return;
@@ -92,17 +115,22 @@ function MapReferenceFlow({ reference, copy, palette, buttonPalette, onSearch, o
   }
 
   const search = () => guard('search', async () => {
-    const found = await onSearch(reference.id, { q: query });
+    const found = await onSearch(reference.id, { q: query, provider });
+    if (found.provider) setProvider(found.provider);
+    if (Array.isArray(found.providers)) setProviders(found.providers);
     setResults(found.results);
   });
   const choose = result => guard(result.id, async () => {
-    await onApply(reference.id, { q: query, destinationMediaId: result.id });
+    await onApply(reference.id, { q: query, provider, destinationMediaId: result.id });
     onDone(true);
   });
 
+  const heading = mapActionLabel(reference.media_type, copy);
   return <View style={styles.stack} testID="metadata-map-flow">
-    <Text role="heading" aria-level={2} style={[styles.heading, { color: palette.text }]}>{copy.mapTitle}</Text>
+    <Text role="heading" aria-level={2} style={[styles.heading, { color: palette.text }]}>{heading}</Text>
     <Text style={[styles.copy, { color: palette.textMuted }]}>{copy.mapIntro.replace('{title}', reference.title)}</Text>
+    {providers.length > 1 ? <SelectField id="map-provider" name="provider" label={copy.provider} value={provider}
+      options={providers} palette={palette} onChange={event => setProvider(event.target.value)} /> : null}
     <TextField id="map-query" name="q" label={copy.searchLabel} value={query} onChangeText={setQuery} palette={palette} />
     <View style={styles.row}>
       <Button label={copy.search} busy={busy === 'search'} disabled={!query.trim() || !!busy} onPress={search} palette={buttonPalette} />

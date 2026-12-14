@@ -5330,15 +5330,53 @@ def match_fix(request, item_id):
     return render(request, "integrations/match_fix.html", context)
 
 
+MAPPABLE_REFERENCE_TYPES = (
+    MediaTypes.GAME.value,
+    MediaTypes.ANIME.value,
+    MediaTypes.MANGA.value,
+)
+_REFERENCE_MEDIA_LABELS = {
+    MediaTypes.GAME.value: "game",
+    MediaTypes.ANIME.value: "anime",
+    MediaTypes.MANGA.value: "manga",
+}
+
+
+def _reference_map_providers(user, media_type):
+    """Return the providers a manual reference map can search for this media type."""
+    if media_type == MediaTypes.GAME.value:
+        return [Sources.IGDB.value]
+    if media_type == MediaTypes.ANIME.value:
+        return [Sources.MAL.value]
+    if media_type == MediaTypes.MANGA.value:
+        enabled = [
+            provider
+            for provider in (
+                Sources.MAL.value,
+                Sources.MANGAUPDATES.value,
+                Sources.MANGABAKA.value,
+            )
+            if metadata_resolution.provider_is_enabled(provider, user)
+        ]
+        return enabled or [Sources.MAL.value]
+    return []
+
+
 @login_required
 def match_reference_map(request, reference_id):
-    """Search IGDB and pin one unmatched game reference to an IGDB title."""
+    """Search a supported provider and pin one unmatched reference to an item."""
     reference = get_object_or_404(
         ExternalReference.objects.select_related("corrected_item"),
         pk=reference_id,
         user=request.user,
-        media_type=MediaTypes.GAME.value,
+        media_type__in=MAPPABLE_REFERENCE_TYPES,
     )
+    providers = _reference_map_providers(request.user, reference.media_type)
+    provider = request.POST.get("provider") or request.GET.get("provider")
+    if provider not in providers:
+        provider = providers[0]
+    provider_label = metadata_resolution.metadata_provider_label(provider)
+    media_label = _REFERENCE_MEDIA_LABELS.get(reference.media_type, "title")
     reference_title = (reference.metadata or {}).get("title") or reference.external_identity
     query = (
         request.POST.get("q") if request.method == "POST" else request.GET.get("q")
@@ -5346,24 +5384,24 @@ def match_reference_map(request, reference_id):
     query = query.strip()
     back_url = (
         f"{reverse('provider_detail', args=[reference.integration])}?tab=activity"
-        if reference.integration in {"psn", "nintendo"}
+        if reference.integration in {"psn", "nintendo", "anilist"}
         else reverse("integrations")
     )
     candidates = []
     if query:
         try:
             candidates = services.search(
-                MediaTypes.GAME.value,
+                reference.media_type,
                 query,
                 1,
-                source=Sources.IGDB.value,
+                source=provider,
                 user=request.user,
             ).get("results", [])
         except services.ProviderAPIError as error:
             messages.error(
                 request,
                 gettext("Could not search %(provider)s: %(error)s")
-                % {"provider": Sources.IGDB.label, "error": error},
+                % {"provider": provider_label, "error": error},
             )
 
     candidate_rows = _match_candidate_rows(candidates)
@@ -5379,14 +5417,14 @@ def match_reference_map(request, reference_id):
         destination = (
             _match_destination_from_result(
                 chosen["result"],
-                MediaTypes.GAME.value,
-                Sources.IGDB.value,
+                reference.media_type,
+                provider,
             )
             if chosen
             else None
         )
         if destination is None:
-            messages.error(request, gettext("Choose a valid game match."))
+            messages.error(request, gettext("Choose a valid match."))
         else:
             external_references.save_correction(
                 [reference.pk],
@@ -5404,9 +5442,15 @@ def match_reference_map(request, reference_id):
     context = {
         "reference": reference,
         "reference_title": reference_title,
+        "media_label": media_label,
         "query": query,
         "candidates": candidate_rows,
-        "provider_label": Sources.IGDB.label,
+        "providers": [
+            (key, metadata_resolution.metadata_provider_label(key))
+            for key in providers
+        ],
+        "provider": provider,
+        "provider_label": provider_label,
         "back_url": back_url,
     }
     return render(request, "integrations/match_reference_map.html", context)

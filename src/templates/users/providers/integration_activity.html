@@ -9,11 +9,15 @@
             <div class="flex flex-wrap items-center justify-between gap-3 rounded-md bg-[var(--color-surface)] p-3 text-sm">
               <span>
                 {{ reference.metadata.title|default:reference.external_identity }}
-                ({{ reference.integration }}{% if reference.media_type == 'game' and reference.metadata.title %} · {{ reference.external_identity }}{% endif %})
+                ({{ reference.integration }}{% if reference.media_type == 'game' or reference.media_type == 'anime' or reference.media_type == 'manga' %}{% if reference.metadata.title %} · {{ reference.external_identity }}{% endif %}{% endif %})
               </span>
               <span class="flex gap-2">
                 {% if reference.media_type == 'game' %}
                   <a class="text-[var(--color-link)] hover:underline" href="{% url 'match_reference_map' reference.id %}">{% translate "Map game" %}</a>
+                {% elif reference.media_type == 'anime' %}
+                  <a class="text-[var(--color-link)] hover:underline" href="{% url 'match_reference_map' reference.id %}">{% translate "Map anime" %}</a>
+                {% elif reference.media_type == 'manga' %}
+                  <a class="text-[var(--color-link)] hover:underline" href="{% url 'match_reference_map' reference.id %}">{% translate "Map manga" %}</a>
                 {% elif reference.matched_item %}
                   <a class="text-[var(--color-link)] hover:underline" href="{% url 'match_fix' reference.matched_item.id %}">{% translate "Fix match" %}</a>
                 {% endif %}
@@ -33,12 +37,12 @@
             <div class="flex flex-wrap items-center justify-between gap-3 rounded-md bg-[var(--color-surface-strong)] p-3 text-sm">
               <span>
                 {{ reference.metadata.title|default:reference.external_identity }}
-                ({{ reference.integration }}{% if reference.media_type == 'game' and reference.metadata.title %} · {{ reference.external_identity }}{% endif %})
+                ({{ reference.integration }}{% if reference.media_type == 'game' or reference.media_type == 'anime' or reference.media_type == 'manga' %}{% if reference.metadata.title %} · {{ reference.external_identity }}{% endif %}{% endif %})
                 {% if reference.corrected_item %}<span class="text-[var(--color-text-muted)]">→ {{ reference.corrected_item.title }}</span>{% endif %}
               </span>
               <span class="flex items-center gap-3">
                 <span class="text-[var(--color-text-muted)]">{{ reference.get_review_status_display }}</span>
-                {% if reference.media_type == 'game' %}
+                {% if reference.media_type == 'game' or reference.media_type == 'anime' or reference.media_type == 'manga' %}
                   <a class="text-[var(--color-link)] hover:underline" href="{% url 'match_reference_map' reference.id %}">{% translate "Edit" %}</a>
                 {% else %}
                   {% with ref_item=reference.corrected_item|default:reference.matched_item %}

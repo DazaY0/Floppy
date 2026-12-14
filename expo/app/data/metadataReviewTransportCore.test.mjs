@@ -45,7 +45,9 @@ test('remote actions call the review endpoints', async () => {
   await actions.queue();
   await actions.reference(2, 'ignored');
   await actions.referenceCandidates(2, { q: 'witcher' });
+  await actions.referenceCandidates(3, { q: 'solo', provider: 'mangaupdates' });
   await actions.mapReference(2, { q: 'witcher', destinationMediaId: '1942' });
+  await actions.mapReference(3, { q: 'solo', provider: 'mangaupdates', destinationMediaId: '151349' });
   await actions.candidates(5, { q: 'a', provider: '' });
   await actions.preview(5, { provider: 'tmdb', q: 'a', destinationMediaId: '9' });
   await actions.apply(5, preview, {});
@@ -53,14 +55,18 @@ test('remote actions call the review endpoints', async () => {
     'GET /api/v1/metadata-review/',
     'POST /api/v1/metadata-review/references/2/',
     'GET /api/v1/metadata-review/references/2/candidates/',
+    'GET /api/v1/metadata-review/references/3/candidates/',
     'POST /api/v1/metadata-review/references/2/map/',
+    'POST /api/v1/metadata-review/references/3/map/',
     'GET /api/v1/metadata-review/items/5/candidates/',
     'POST /api/v1/metadata-review/items/5/preview/',
     'POST /api/v1/metadata-review/items/5/apply/',
   ]);
   assert.deepEqual(calls[2].options.query, { q: 'witcher' });
-  assert.deepEqual(calls[3].options.body, { q: 'witcher', destination_media_id: '1942', note: '' });
-  assert.deepEqual(calls[4].options.query, { q: 'a' });
+  assert.deepEqual(calls[3].options.query, { q: 'solo', provider: 'mangaupdates' });
+  assert.deepEqual(calls[4].options.body, { q: 'witcher', destination_media_id: '1942', note: '' });
+  assert.deepEqual(calls[5].options.body, { q: 'solo', provider: 'mangaupdates', destination_media_id: '151349', note: '' });
+  assert.deepEqual(calls[6].options.query, { q: 'a' });
 });
 
 test('local actions report the reason', async () => {
