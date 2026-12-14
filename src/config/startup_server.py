@@ -37,7 +37,7 @@ _PAGE = (
     # width (width:0 + min-width) and fills 70% of it, so the art never outgrows
     # the heading.
     ".t{width:max-content;margin:0 auto}"
-    ".t img{display:block;width:0;min-width:70%;height:auto;margin:0 auto .25rem}"
+    ".t img{display:block;width:min(360px,80vw);height:auto;margin:0 auto 1rem;border-radius:12px}"
     "h1{margin:0 0 1rem}</style></head><body><main>"
     f'<div class="t"><img alt="" src="data:image/webp;base64,{_ART}">'
     "<h1>Floppy is starting</h1></div>"

@@ -17,11 +17,15 @@ class TrackActionsTests(SimpleTestCase):
     def keys(self, media_type, status):
         return [action["key"] for action in track_actions(media_type, status)]
 
-    def test_games_and_board_games_always_lead_with_add_entry(self):
-        for media_type in (MediaTypes.GAME.value, MediaTypes.BOARDGAME.value):
-            for status in Status.values:
-                with self.subTest(media_type=media_type, status=status):
-                    self.assertEqual(self.keys(media_type, status), [ADD, EDIT])
+    def test_games_lead_with_edit_and_board_games_lead_with_add_entry(self):
+        for status in Status.values:
+            with self.subTest(media_type=MediaTypes.GAME.value, status=status):
+                self.assertEqual(self.keys(MediaTypes.GAME.value, status), [EDIT, ADD])
+            with self.subTest(media_type=MediaTypes.BOARDGAME.value, status=status):
+                self.assertEqual(
+                    self.keys(MediaTypes.BOARDGAME.value, status),
+                    [ADD, EDIT],
+                )
 
     def test_finished_items_lead_with_add_entry(self):
         for media_type in (

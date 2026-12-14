@@ -10,8 +10,8 @@ from django.utils.translation import gettext as _
 from app import checkin, checkin_session
 from app.models import MediaTypes, Status
 
-# Without a check-in, games add an entry for each play.
-ALWAYS_ADD_ENTRY = frozenset({MediaTypes.GAME.value, MediaTypes.BOARDGAME.value})
+# Without a check-in, board games add an entry for each play; games lead with Edit.
+ALWAYS_ADD_ENTRY = frozenset({MediaTypes.BOARDGAME.value})
 # Once a finished entry exists, the next thing to do is another one. Videos keep
 # one row per user (repeat watches are plays on it) and TV-backed anime one
 # tracker, so neither can take a second entry.
@@ -71,6 +71,8 @@ def track_actions(media_type, status, checkin_phase=None):
         if status == Status.COMPLETED.value and media_type == MediaTypes.MOVIE.value:
             return [start, add_entry, edit]
         return [start, edit]
+    if media_type == MediaTypes.GAME.value:
+        return [edit, add_entry]
     if media_type in ALWAYS_ADD_ENTRY or (
         media_type in ADD_ENTRY_WHEN_COMPLETED and status == Status.COMPLETED.value
     ):
@@ -92,7 +94,7 @@ def _session_actions(media_type, status, checkin_phase, edit, add_entry):
         ]
     start = {"key": "start", "label": _("Check-in"), "icon": "play"}
     if media_type == MediaTypes.GAME.value:
-        return [start, add_entry, edit]
+        return [edit, add_entry]
     if media_type == MediaTypes.BOARDGAME.value:
         return [
             {"key": "log_play", "label": _("Log a play"), "icon": "plus"},

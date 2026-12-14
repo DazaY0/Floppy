@@ -263,7 +263,7 @@ class GameSessionTests(SessionTestCase):
         idle = checkin.phase(self.user, self.earlier)
         self.assertEqual(
             [a["key"] for a in track_actions("game", Status.COMPLETED.value, idle)],
-            ["start", "create", "edit"],
+            ["edit", "create"],
         )
         self.start()
         running = checkin.phase(self.user, self.earlier)
@@ -731,7 +731,7 @@ class SessionViewTests(SessionTestCase):
         cancelled = self.client.post(self.url(), {"action": "cancel"})
         self.assertEqual(cancelled.status_code, 200)
         self.assertEqual(list(Game.objects.all()), [self.earlier])
-        self.assertContains(cancelled, "Check-in</span>")
+        self.assertContains(cancelled, 'data-track-action-key="edit"')
 
     def test_now_playing_stop_saves_elapsed_game_time(self):
         self.client.post(self.url(), {"action": "start"})

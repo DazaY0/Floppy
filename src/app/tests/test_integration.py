@@ -1354,9 +1354,8 @@ class IntegrationTest(SerialStaticLiveServerTestCase):
         )
 
         expect(self.page.get_by_role("main")).to_contain_text("Wordle")
-        # A game offers Check-in, Add new entry and Edit, so Edit is in the menu.
-        self.page.get_by_role("button", name="More tracking actions").click()
-        self.page.get_by_role("button", name="Edit", exact=True).click()
+        # A game leads with Edit (showing its status) and puts Add new entry in the split segment.
+        self.page.locator('[data-track-action-key="edit"]').first.click()
 
         modal = self.shared_dialog()
         expect(modal).to_be_visible()
