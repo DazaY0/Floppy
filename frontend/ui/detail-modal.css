@@ -22,7 +22,7 @@
   max-height: 92dvh;
   border-radius: 1rem;
   border: 1px solid var(--color-border);
-  background: var(--color-page-bg, #18181b);
+  background: var(--color-page-bg);
   color: var(--color-text);
   box-shadow: 0 24px 64px rgb(0 0 0 / 55%);
   overflow: hidden;
@@ -102,7 +102,7 @@
   min-height: 0;
   overflow-y: auto;
   overflow-x: clip;
-  background: var(--color-page-bg, #18181b);
+  background: var(--color-page-bg);
   -webkit-overflow-scrolling: touch;
 }
 
@@ -214,25 +214,18 @@
 @media (max-width: 767.98px) {
   .floppy-detail-modal-backdrop {
     padding: 0;
-    background: var(--color-page-bg, #18181b);
+    background: var(--color-page-bg);
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
 
+  /* Under Glass cinema (--color-page-bg: transparent), keep the frosted glass look on
+     mobile with a translucent dark glass tint and backdrop blur so the library softly
+     blurs behind the full-screen overlay instead of bleeding through unblurred. */
   html.glass .floppy-detail-modal-backdrop {
-    background-color: #070a14;
-    background-image:
-      radial-gradient(circle at 18% 12%, rgb(91 75 255 / 20%), transparent 34rem),
-      radial-gradient(circle at 84% 8%, rgb(34 211 238 / 14%), transparent 30rem),
-      linear-gradient(145deg, #070a14 0%, #0d1122 52%, #080b16 100%);
-  }
-
-  html.custom .floppy-detail-modal-surface [class*="bg-[var(--color-surface)]"]:not(.media-card):not(.search-result-card):not(.search-result-card-square) {
-    background-color: color-mix(in srgb, var(--color-surface) 92%, var(--color-page-bg, #10141f));
-  }
-
-  html.custom .floppy-detail-modal-surface [class*="bg-[var(--color-panel)]"]:not(.media-card):not(.search-result-card):not(.search-result-card-square) {
-    background-color: color-mix(in srgb, var(--color-panel) 92%, var(--color-page-bg, #10141f));
+    background: rgb(7 10 20 / 70%);
+    backdrop-filter: blur(var(--theme-blur, 18px)) saturate(145%);
+    -webkit-backdrop-filter: blur(var(--theme-blur, 18px)) saturate(145%);
   }
 
   .floppy-detail-modal-surface {
@@ -280,34 +273,4 @@
   .floppy-detail-modal-surface .detail-flat-top {
     --hero-line: calc(47dvh - 3.25rem - var(--safe-top, env(safe-area-inset-top, 0px)));
   }
-}
-
-/*
- * html.glass ("Glass cinema") sets --color-page-bg: transparent and paints its
- * gradient on <html>. Give the detail modal its own opaque Glass Cinema canvas
- * so underlying library cards never bleed through on mobile or desktop, and keep
- * inner surface/panel cards high enough opacity to stay crisp over hero artwork.
- */
-html.glass .floppy-detail-modal-surface {
-  background-color: #070a14;
-  background-image:
-    radial-gradient(circle at 18% 12%, rgb(91 75 255 / 20%), transparent 34rem),
-    radial-gradient(circle at 84% 8%, rgb(34 211 238 / 14%), transparent 30rem),
-    linear-gradient(145deg, #070a14 0%, #0d1122 52%, #080b16 100%);
-}
-
-html.glass .floppy-detail-modal-body {
-  background: transparent;
-}
-
-html.glass .floppy-detail-modal-header {
-  background-color: #0c1020;
-}
-
-html.glass .floppy-detail-modal-surface [class*="bg-[var(--color-surface)]"]:not(.media-card):not(.search-result-card):not(.search-result-card-square) {
-  background-color: color-mix(in srgb, var(--color-surface) 92%, #070a14);
-}
-
-html.glass .floppy-detail-modal-surface [class*="bg-[var(--color-panel)]"]:not(.media-card):not(.search-result-card):not(.search-result-card-square) {
-  background-color: color-mix(in srgb, var(--color-panel) 92%, #070a14);
 }
