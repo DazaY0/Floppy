@@ -43,7 +43,7 @@ class ImageCacheServiceTests(TestCase):
         image_cache.set_enabled(False)
 
     def tearDown(self):
-        cache.delete(image_cache.SETTING_CACHE_KEY)
+        image_cache.invalidate_setting_cache()
         self.settings_override.disable()
         self.data_dir.cleanup()
 
@@ -83,7 +83,10 @@ class ImageCacheServiceTests(TestCase):
         self.assertEqual(first.status_code, 200)
         self.assertEqual(first["Content-Type"], "image/png")
         self.assertEqual(first["Content-Length"], str(len(body)))
-        self.assertEqual(first["Cache-Control"], "public, max-age=86400")
+        self.assertEqual(
+            first["Cache-Control"],
+            f"public, max-age={image_cache.CACHE_MAX_AGE_SECONDS}, immutable",
+        )
         self.assertEqual(b"".join(first.streaming_content), body)
         self.assertEqual(second.status_code, 304)
         fetch.assert_called_once()
@@ -208,3 +211,149 @@ class ImageCacheServiceTests(TestCase):
         self.assertTrue(result["image"].startswith("http://testserver/image-cache/"))
         self.assertEqual(result["nested"][0]["image_url"], "https://example.com/manual.jpg")
         self.assertEqual(set(result), set(payload))
+
+    def test_nginx_accel_offloads_cached_image_via_internal_redirect(self):
+        image_cache.set_enabled(True)
+        source_url = "https://image.tmdb.org/t/p/original/accel.jpg"
+        token = image_cache._token_for_url(source_url)
+        body = _png_bytes()
+        with patch(
+            "app.image_cache.requests.get",
+            return_value=_response(body, **{"Content-Length": str(len(body))}),
+        ):
+            with override_settings(FLOPPY_NGINX_ACCEL=True):
+                response = self.client.get(reverse("image_cache", kwargs={"token": token}))
+                not_modified = self.client.get(
+                    reverse("image_cache", kwargs={"token": token}),
+                    HTTP_IF_NONE_MATCH=response["ETag"],
+                )
+
+        data_path, _metadata_path = image_cache._paths(source_url)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.content, b"")
+        self.assertEqual(
+            response["X-Accel-Redirect"],
+            f"/_internal/image-cache/{data_path.name}",
+        )
+        self.assertEqual(response["Content-Type"], "image/png")
+        self.assertIn(response.get("Content-Length"), (None, "0"))
+        self.assertEqual(
+            response["Cache-Control"],
+            f"public, max-age={image_cache.CACHE_MAX_AGE_SECONDS}, immutable",
+        )
+        self.assertEqual(not_modified.status_code, 304)
+
+    def test_large_png_is_optimized_to_webp_and_animated_gif_is_preserved(self):
+        image_cache.set_enabled(True)
+        png_url = "https://images.igdb.com/igdb/image/upload/t_cover_big_2x/large.png"
+        # Gradient/noise image exceeds MIN_OPTIMIZE_BYTES as PNG and compresses smaller in WebP.
+        gradient = Image.effect_noise((1600, 2400), 12).convert("RGB")
+        png_buf = BytesIO()
+        gradient.save(png_buf, format="PNG")
+        png_body = png_buf.getvalue()
+        self.assertGreater(len(png_body), image_cache.MIN_OPTIMIZE_BYTES)
+
+        with patch(
+            "app.image_cache.requests.get",
+            return_value=_response(
+                png_body,
+                content_type="image/png",
+                **{"Content-Length": str(len(png_body))},
+            ),
+        ):
+            png_resp = self.client.get(
+                reverse("image_cache", kwargs={"token": image_cache._token_for_url(png_url)}),
+            )
+
+        self.assertEqual(png_resp.status_code, 200)
+        self.assertEqual(png_resp["Content-Type"], "image/webp")
+        saved_bytes = b"".join(png_resp.streaming_content)
+        self.assertLess(len(saved_bytes), len(png_body))
+        with Image.open(BytesIO(saved_bytes)) as saved_img:
+            self.assertEqual(saved_img.format, "WEBP")
+            self.assertLessEqual(max(saved_img.size), image_cache.MAX_OPTIMIZED_EDGE_PIXELS)
+
+        gif_url = "https://images.igdb.com/igdb/image/upload/t_cover_big_2x/anim.gif"
+        frames = [Image.new("RGB", (64, 64), color) for color in ("red", "blue")]
+        gif_buf = BytesIO()
+        frames[0].save(gif_buf, format="GIF", save_all=True, append_images=frames[1:])
+        gif_body = gif_buf.getvalue()
+        with patch(
+            "app.image_cache.requests.get",
+            return_value=_response(
+                gif_body,
+                content_type="image/gif",
+                **{"Content-Length": str(len(gif_body))},
+            ),
+        ):
+            gif_resp = self.client.get(
+                reverse("image_cache", kwargs={"token": image_cache._token_for_url(gif_url)}),
+            )
+        self.assertEqual(gif_resp["Content-Type"], "image/gif")
+        self.assertEqual(b"".join(gif_resp.streaming_content), gif_body)
+
+    def test_touch_is_throttled_until_interval_elapses(self):
+        image_cache.set_enabled(True)
+        url = "https://image.tmdb.org/t/p/original/touch.jpg"
+        token = image_cache._token_for_url(url)
+        body = _png_bytes()
+        with patch(
+            "app.image_cache.requests.get",
+            return_value=_response(body, **{"Content-Length": str(len(body))}),
+        ):
+            self.client.get(reverse("image_cache", kwargs={"token": token}))
+
+        data_path, metadata_path = image_cache._paths(url)
+        recent_mtime = time.time() - 60
+        os.utime(data_path, (recent_mtime, recent_mtime))
+        os.utime(metadata_path, (recent_mtime, recent_mtime))
+        self.client.get(reverse("image_cache", kwargs={"token": token}))
+        self.assertAlmostEqual(data_path.stat().st_mtime, recent_mtime, delta=2)
+
+        old_mtime = time.time() - image_cache.TOUCH_INTERVAL_SECONDS - 60
+        os.utime(data_path, (old_mtime, old_mtime))
+        os.utime(metadata_path, (old_mtime, old_mtime))
+        self.client.get(reverse("image_cache", kwargs={"token": token}))
+        self.assertGreater(data_path.stat().st_mtime, old_mtime + 100)
+
+    def test_enforce_size_limit_evicts_oldest_entries_down_to_target(self):
+        image_cache.set_enabled(True)
+        body = _png_bytes()
+        urls = [
+            "https://image.tmdb.org/t/p/original/one.jpg",
+            "https://image.tmdb.org/t/p/original/two.jpg",
+            "https://image.tmdb.org/t/p/original/three.jpg",
+        ]
+        with patch(
+            "app.image_cache.requests.get",
+            side_effect=[
+                _response(body, **{"Content-Length": str(len(body))}),
+                _response(body, **{"Content-Length": str(len(body))}),
+                _response(body, **{"Content-Length": str(len(body))}),
+            ],
+        ):
+            for url in urls:
+                self.client.get(
+                    reverse("image_cache", kwargs={"token": image_cache._token_for_url(url)}),
+                )
+
+        now = time.time()
+        entry_sizes = []
+        for idx, url in enumerate(urls):
+            data_path, metadata_path = image_cache._paths(url)
+            ts = now - (len(urls) - idx) * 100
+            os.utime(data_path, (ts, ts))
+            os.utime(metadata_path, (ts, ts))
+            entry_sizes.append(data_path.stat().st_size + metadata_path.stat().st_size)
+
+        cap_bytes = sum(entry_sizes[1:]) + 10
+        with override_settings(FLOPPY_IMAGE_CACHE_MAX_BYTES=cap_bytes):
+            summary = image_cache.cleanup_stale_images()
+
+        self.assertGreaterEqual(summary["removed_count"], 1)
+        self.assertFalse(image_cache._paths(urls[0])[0].exists())
+        self.assertTrue(image_cache._paths(urls[2])[0].exists())
+        self.assertLessEqual(
+            image_cache.cache_stats()["bytes"],
+            int(cap_bytes * image_cache.EVICTION_TARGET_RATIO),
+        )

@@ -3,9 +3,11 @@
 import base64
 import binascii
 import hashlib
+import io
 import json
 import logging
 import tempfile
+import threading
 import time
 from contextlib import suppress
 from ipaddress import ip_address
@@ -26,9 +28,20 @@ logger = logging.getLogger(__name__)
 
 SETTING_CACHE_KEY = "application_settings:image_caching_enabled"
 SETTING_CACHE_SECONDS = 300
-CACHE_MAX_AGE_SECONDS = 86400
+CACHE_MAX_AGE_SECONDS = 30 * 24 * 60 * 60
+TOUCH_INTERVAL_SECONDS = 24 * 60 * 60
 CACHE_STALE_AFTER_SECONDS = 30 * 24 * 60 * 60
+DEFAULT_MAX_CACHE_BYTES = 2 * 1024 * 1024 * 1024
+EVICTION_TARGET_RATIO = 0.9
+SIZE_CHECK_WRITE_INTERVAL = 100
+SIZE_CHECK_TIME_INTERVAL = 15 * 60
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
+MAX_OPTIMIZED_EDGE_PIXELS = 1200
+MIN_OPTIMIZE_BYTES = 8 * 1024
+WEBP_QUALITY = 82
+WEBP_METHOD = 4
+ACCEL_IMAGE_CACHE_PREFIX = "/_internal/image-cache/"
+CACHE_CONTROL_HEADER = f"public, max-age={CACHE_MAX_AGE_SECONDS}, immutable"
 REQUEST_TIMEOUT = (5, 15)
 MAX_REDIRECTS = 3
 HTTP_OK = 200
@@ -315,6 +328,51 @@ def _open_image_response(url):
     return response, content_type
 
 
+def _optimize_image_file(temp_path, content_type):
+    """Validate and optimize static JPEG/PNG images to compact WebP on disk.
+
+    Imported lazily so processes that only build URLs never carry Pillow
+    resident. Animated images, tiny assets, and cases where WebP is not
+    smaller keep their downloaded bytes untouched.
+    """
+    from PIL import Image, ImageOps, UnidentifiedImageError
+
+    temp_file = Path(temp_path)
+    try:
+        with Image.open(temp_file) as image:
+            image.verify()
+        original_size = temp_file.stat().st_size
+        if original_size >= MIN_OPTIMIZE_BYTES:
+            with Image.open(temp_file) as image:
+                if image.format in {"JPEG", "PNG"} and not getattr(image, "is_animated", False):
+                    transposed = ImageOps.exif_transpose(image)
+                    transposed.thumbnail(
+                        (MAX_OPTIMIZED_EDGE_PIXELS, MAX_OPTIMIZED_EDGE_PIXELS),
+                    )
+                    if transposed.mode == "P":
+                        target_mode = (
+                            "RGBA" if "transparency" in transposed.info else "RGB"
+                        )
+                        transposed = transposed.convert(target_mode)
+                    elif transposed.mode not in {"RGB", "RGBA", "L", "LA"}:
+                        transposed = transposed.convert("RGB")
+                    output = io.BytesIO()
+                    transposed.save(
+                        output,
+                        format="WEBP",
+                        quality=WEBP_QUALITY,
+                        method=WEBP_METHOD,
+                    )
+                    if output.tell() < original_size:
+                        temp_file.write_bytes(output.getbuffer())
+                        content_type = "image/webp"
+    except (OSError, ValueError, UnidentifiedImageError, Image.DecompressionBombError):
+        return None
+
+    content_hash = hashlib.sha256(temp_file.read_bytes()).hexdigest()
+    return content_type, content_hash
+
+
 def _fetch_to_disk(url):
     """Fetch one approved URL and atomically publish validated image files."""
     response = None
@@ -344,19 +402,12 @@ def _fetch_to_disk(url):
                     return False
                 data_file.write(chunk)
 
-        # Imported here, not at module scope: Pillow is a C extension that
-        # every process importing this module would otherwise carry resident,
-        # while only this download path ever decodes an image.
-        from PIL import Image, UnidentifiedImageError
-
-        try:
-            with Image.open(temporary_data) as image:
-                image.verify()
-        except (OSError, UnidentifiedImageError):
+        optimized = _optimize_image_file(temporary_data, content_type)
+        if optimized is None:
             return False
+        final_content_type, content_hash = optimized
 
-        content_hash = hashlib.sha256(Path(temporary_data).read_bytes()).hexdigest()
-        metadata = {"content_type": content_type, "etag": f'"{content_hash}"'}
+        metadata = {"content_type": final_content_type, "etag": f'"{content_hash}"'}
         with tempfile.NamedTemporaryFile(
             mode="w",
             encoding="utf-8",
@@ -371,6 +422,7 @@ def _fetch_to_disk(url):
         Path(temporary_data).replace(data_path)
         Path(temporary_metadata).replace(metadata_path)
         temporary_data = None
+        _maybe_enforce_size_limit()
     except (OSError, requests.RequestException, ValueError):
         logger.debug("Unable to cache provider image %s", url, exc_info=True)
         return False
@@ -395,7 +447,13 @@ def _metadata(data_path, metadata_path):
     return metadata
 
 
-def _touch(paths):
+def _touch(paths, *, min_age_seconds=0):
+    if min_age_seconds > 0:
+        try:
+            if time.time() - paths[0].stat().st_mtime < min_age_seconds:
+                return
+        except OSError:
+            return
     for path in paths:
         try:
             path.touch()
@@ -458,19 +516,23 @@ def serve_cached_image(token, request):
         if metadata is None:
             return HttpResponseNotFound()
 
-    _touch((data_path, metadata_path))
+    _touch((data_path, metadata_path), min_age_seconds=TOUCH_INTERVAL_SECONDS)
     etag = metadata.get("etag")
+    content_type = metadata.get("content_type", "application/octet-stream")
     if etag and request.headers.get("If-None-Match") == etag:
         response = HttpResponse(status=304)
+    elif getattr(settings, "FLOPPY_NGINX_ACCEL", False):
+        response = HttpResponse(content_type=content_type)
+        response["X-Accel-Redirect"] = f"{ACCEL_IMAGE_CACHE_PREFIX}{data_path.name}"
     else:
         response = FileResponse(
             data_path.open("rb"),
-            content_type=metadata.get("content_type", "application/octet-stream"),
+            content_type=content_type,
         )
         response["Content-Length"] = str(data_path.stat().st_size)
     if etag:
         response["ETag"] = etag
-    response["Cache-Control"] = f"public, max-age={CACHE_MAX_AGE_SECONDS}"
+    response["Cache-Control"] = CACHE_CONTROL_HEADER
     response["X-Content-Type-Options"] = "nosniff"
     return response
 
@@ -541,6 +603,7 @@ def store_cover(key, body, content_type):
         Path(temporary_paths[0]).replace(data_path)
         Path(temporary_paths[1]).replace(metadata_path)
         temporary_paths = []
+        _maybe_enforce_size_limit()
     except OSError:
         logger.debug("Unable to store cover %s", key, exc_info=True)
     finally:
@@ -598,10 +661,86 @@ def clear_cache():
     return {"removed_count": removed_count, "removed_bytes": removed_bytes}
 
 
-def cleanup_stale_images():
-    """Remove image entries that have not been accessed for thirty days."""
+_size_check_lock = threading.Lock()
+_writes_since_size_check = 0
+_last_size_check = 0.0
+
+
+def max_cache_bytes():
+    """Return the configured maximum disk budget for the image cache in bytes."""
+    configured = getattr(settings, "FLOPPY_IMAGE_CACHE_MAX_BYTES", DEFAULT_MAX_CACHE_BYTES)
+    return max(0, int(configured))
+
+
+def enforce_size_limit(max_bytes=None):
+    """Evict least-recently-used entries when cached files exceed the byte cap."""
+    limit = max_cache_bytes() if max_bytes is None else max(0, int(max_bytes))
+    if limit <= 0:
+        return {"removed_count": 0, "removed_bytes": 0}
     root = cache_root()
-    cutoff = __import__("time").time() - CACHE_STALE_AFTER_SECONDS
+    try:
+        data_paths = list(root.glob("*.data"))
+    except OSError:
+        return {"removed_count": 0, "removed_bytes": 0}
+
+    entries = []
+    total_bytes = 0
+    for data_path in data_paths:
+        try:
+            data_stat = data_path.stat()
+        except OSError:
+            continue
+        metadata_path = data_path.with_suffix(".json")
+        entry_bytes = data_stat.st_size
+        with suppress(OSError):
+            entry_bytes += metadata_path.stat().st_size
+        total_bytes += entry_bytes
+        entries.append((data_stat.st_mtime, data_path, metadata_path))
+
+    if total_bytes <= limit:
+        return {"removed_count": 0, "removed_bytes": 0}
+
+    target_bytes = int(limit * EVICTION_TARGET_RATIO)
+    entries.sort(key=lambda item: item[0])
+    removed_count = 0
+    removed_bytes = 0
+    for _mtime, data_path, metadata_path in entries:
+        if total_bytes <= target_bytes:
+            break
+        unlinked_bytes = 0
+        for path in (data_path, metadata_path):
+            try:
+                size = path.stat().st_size
+                path.unlink()
+            except OSError:
+                continue
+            unlinked_bytes += size
+        if unlinked_bytes > 0:
+            total_bytes = max(0, total_bytes - unlinked_bytes)
+            removed_count += 1
+            removed_bytes += unlinked_bytes
+    return {"removed_count": removed_count, "removed_bytes": removed_bytes}
+
+
+def _maybe_enforce_size_limit():
+    global _writes_since_size_check, _last_size_check  # noqa: PLW0603
+    now = time.monotonic()
+    with _size_check_lock:
+        _writes_since_size_check += 1
+        if (
+            _writes_since_size_check < SIZE_CHECK_WRITE_INTERVAL
+            and now - _last_size_check < SIZE_CHECK_TIME_INTERVAL
+        ):
+            return
+        _writes_since_size_check = 0
+        _last_size_check = now
+    enforce_size_limit()
+
+
+def cleanup_stale_images():
+    """Remove unused entries over thirty days old and enforce the disk size cap."""
+    root = cache_root()
+    cutoff = time.time() - CACHE_STALE_AFTER_SECONDS
     removed_count = 0
     removed_bytes = 0
     try:
@@ -625,6 +764,9 @@ def cleanup_stale_images():
             removed_bytes += entry_bytes
         except OSError:
             continue
+    evicted = enforce_size_limit()
+    removed_count += evicted["removed_count"]
+    removed_bytes += evicted["removed_bytes"]
     return {"removed_count": removed_count, "removed_bytes": removed_bytes}
 
 

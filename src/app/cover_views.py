@@ -51,6 +51,9 @@ def serve_local_cover(request, name):
     etag = f'"{name.split(".", 1)[0]}"'
     if request.headers.get("If-None-Match") == etag:
         response = HttpResponse(status=304)
+    elif getattr(settings, "FLOPPY_NGINX_ACCEL", False):
+        response = HttpResponse(content_type=local_covers.content_type_for(name))
+        response["X-Accel-Redirect"] = f"/_internal/covers/{name}"
     else:
         response = FileResponse(
             path.open("rb"), content_type=local_covers.content_type_for(name)

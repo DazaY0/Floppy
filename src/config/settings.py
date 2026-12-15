@@ -72,6 +72,11 @@ REDIS_PREFIX = config("REDIS_PREFIX", default=None)
 BASE_DIR = Path(__file__).resolve().parent.parent
 # Shared with the background SQLite verifier, which runs without Django.
 FLOPPY_DATA_DIR, FLOPPY_DB_PATH = resolve_data_paths(config, BASE_DIR)
+FLOPPY_NGINX_ACCEL = config("FLOPPY_NGINX_ACCEL", default=False, cast=bool)
+FLOPPY_IMAGE_CACHE_MAX_BYTES = max(
+    0,
+    config("FLOPPY_IMAGE_CACHE_MAX_MB", default=2048, cast=int) * 1024 * 1024,
+)
 DOCKER_SECRETS_DIR = Path("/run/secrets")
 
 

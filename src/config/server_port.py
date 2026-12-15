@@ -275,6 +275,8 @@ def render_nginx_configs(
     ipv4_output_path: str | os.PathLike[str],
     ipv6_output_path: str | os.PathLike[str],
     port: int,
+    *,
+    data_dir: str | os.PathLike[str] | None = None,
 ) -> None:
     """Render validated IPv4/IPv6 Nginx configs from the checked-in default."""
     validated = validate_port(port)
@@ -298,6 +300,17 @@ def render_nginx_configs(
         f"listen {validated};\n    listen [::]:{validated};",
     )
 
+    if data_dir is not None:
+        resolved_data_dir = Path(data_dir).expanduser().resolve().as_posix().rstrip("/")
+        image_cache_alias = f'alias "{resolved_data_dir}/image-cache/";'
+        covers_alias = f'alias "{resolved_data_dir}/covers/";'
+        ipv4 = ipv4.replace(
+            "alias /floppy/db/image-cache/;", image_cache_alias
+        ).replace("alias /floppy/db/covers/;", covers_alias)
+        ipv6 = ipv6.replace(
+            "alias /floppy/db/image-cache/;", image_cache_alias
+        ).replace("alias /floppy/db/covers/;", covers_alias)
+
     for output, content in (
         (Path(ipv4_output_path), ipv4),
         (Path(ipv6_output_path), ipv6),
@@ -318,8 +331,15 @@ def prepare_runtime(
     environ: Mapping[str, str] | None = None,
 ) -> int:
     """Resolve the port once, render Nginx, and publish the health-check value."""
-    port = resolve_server_port(environ=environ)
-    render_nginx_configs(template_path, ipv4_output_path, ipv6_output_path, port)
+    env = os.environ if environ is None else environ
+    port = resolve_server_port(environ=env)
+    render_nginx_configs(
+        template_path,
+        ipv4_output_path,
+        ipv6_output_path,
+        port,
+        data_dir=_default_data_dir(env),
+    )
 
     runtime_path = Path(runtime_port_path)
     try:

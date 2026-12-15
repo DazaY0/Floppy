@@ -56,6 +56,13 @@ class SizedImageUrlTest(SimpleTestCase):
         rewritten = rewrite_payload_images(payload)
         self.assertEqual(set(rewritten), {"image", "card_image"})
 
+    def test_template_filter_matches_card_image_url(self):
+        """The card_image_url template filter uses the same sizing rules."""
+        from app.templatetags.app_tags import card_image_url as filter_card_image_url
+
+        self.assertEqual(filter_card_image_url(IGDB_ORIGINAL), IGDB_CARD)
+        self.assertEqual(filter_card_image_url(TMDB_ORIGINAL), TMDB_CARD)
+
 
 class CardImageTest(TestCase):
     """Card props and the media API carry the card size; Detail keeps the original."""

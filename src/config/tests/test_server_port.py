@@ -214,6 +214,39 @@ class NginxServerPortTests(SimpleTestCase):
         self.assertEqual(port, 9010)
         self.assertEqual(self.runtime_port.read_text(encoding="ascii"), "9010\n")
 
+    def test_prepare_runtime_rewrites_accel_aliases_from_data_dir(self):
+        self.template.write_text(
+            "server {\n"
+            "    listen 8000;\n"
+            "    location /_internal/image-cache/ { internal; alias /floppy/db/image-cache/; }\n"
+            "    location /_internal/covers/ { internal; alias /floppy/db/covers/; }\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        custom_data_dir = self.root / "custom-db"
+        with mock.patch.dict(
+            os.environ,
+            {
+                "FLOPPY_DATA_DIR": str(custom_data_dir),
+                "FLOPPY_PORT": "9011",
+            },
+            clear=True,
+        ):
+            server_port.prepare_runtime(
+                self.template,
+                self.ipv4,
+                self.ipv6,
+                self.runtime_port,
+            )
+
+        resolved = custom_data_dir.resolve().as_posix()
+        for output in (self.ipv4, self.ipv6):
+            text = output.read_text(encoding="utf-8")
+            self.assertIn(f'alias "{resolved}/image-cache/";', text)
+            self.assertIn(f'alias "{resolved}/covers/";', text)
+            self.assertNotIn("/floppy/db/image-cache/", text)
+            self.assertNotIn("/floppy/db/covers/", text)
+
 
 class ServerPortCliTests(SimpleTestCase):
     def setUp(self):

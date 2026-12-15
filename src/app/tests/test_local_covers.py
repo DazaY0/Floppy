@@ -158,6 +158,19 @@ class ServeLocalCoverTests(CoverTestCase):
             with self.subTest(name=name):
                 self.assertEqual(self.client.get(f"/covers/{name}").status_code, 404)
 
+    def test_nginx_accel_offloads_local_cover_via_internal_redirect(self):
+        value = local_covers.store_bytes(image_bytes("PNG"))
+        name = value.removeprefix("/covers/")
+        with override_settings(FLOPPY_NGINX_ACCEL=True):
+            response = self.client.get(value)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.content, b"")
+        self.assertEqual(response["X-Accel-Redirect"], f"/_internal/covers/{name}")
+        self.assertEqual(response["Content-Type"], "image/png")
+        self.assertIn("immutable", response["Cache-Control"])
+        self.assertIn("ETag", response)
+
 
 class UpdateItemCoverTests(CoverTestCase):
     """Upload, image link, page link."""

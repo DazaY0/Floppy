@@ -33,6 +33,7 @@ from app import (
     track_actions,
 )
 from app import entry_sources as entry_sources_module
+from app.artwork_sizes import card_image_url as _card_image_url
 from app.models import Item, MediaTypes, Sources, Status
 from app.providers import tmdb
 from app.services import metadata_resolution
@@ -405,6 +406,12 @@ def related_section_label(name):
 def image_url(value):
     """Return a safe Floppy image proxy URL when external caching is enabled."""
     return image_cache.rewrite_image_url(value)
+
+
+@register.filter
+def card_image_url(value):
+    """Return the sized provider URL shared with library cards."""
+    return _card_image_url(value)
 
 
 @register.simple_tag
