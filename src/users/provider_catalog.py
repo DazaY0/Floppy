@@ -46,6 +46,7 @@ IMPORTS = {
     "psn": ("PlayStation", "games"),
     "nintendo": ("Nintendo Switch", "games"),
     "imdb": ("IMDb", "screen"),
+    "queue": ("Queue", "screen"),
     "tvtime": ("TV Time", "screen"),
     "wetrakr": ("WeTrakr", "screen"),
     "goodreads": ("Goodreads", "reading"),
@@ -69,8 +70,8 @@ TRACKING = {
 
 # These import actions require a user-supplied export and cannot recur.
 FILE_ONLY_IMPORTS = frozenset({
-    "clz", "yamtrack_native", "hltb", "playnite", "grouvee", "imdb", "goodreads",
-    "storygraph", "youtube", "tvtime", "listenbrainz",
+    "clz", "yamtrack_native", "hltb", "playnite", "grouvee", "imdb", "queue",
+    "goodreads", "storygraph", "youtube", "tvtime", "listenbrainz",
 })
 ONE_TIME_IMPORTS = FILE_ONLY_IMPORTS
 
@@ -170,6 +171,7 @@ IMPORT_MEDIA = {
     "psn": "game",
     "nintendo": "game",
     "imdb": "movie tv",
+    "queue": "movie tv",
     "tvtime": "movie tv",
     "wetrakr": "movie tv",
     "goodreads": "book",
@@ -223,6 +225,7 @@ IMPORT_DESCRIPTIONS = {
     "psn": "Sync played games and hours from PlayStation.",
     "nintendo": "Sync played games and hours from Nintendo Switch.",
     "imdb": "Import ratings from IMDB.",
+    "queue": "Import watched titles, watchlist and comments from a Queue CSV export.",
     "tvtime": "Import watch history from a TV Time data export.",
     "wetrakr": "Import history, ratings, notes and lists from WeTrakr.",
     "goodreads": "Import a backup from Goodreads.",
@@ -295,6 +298,7 @@ CARD_DESCRIPTIONS = {
     "psn": "Import your games and played hours.",
     "plex": "Import and track your plays.",
     "pocketcasts": "Import podcast progress.",
+    "queue": "Import your watch history from a file.",
     "radarr": "Import movies from your library.",
     "screenscraper": "Find artwork for retro games.",
     "seerr": "Track requests and approvals.",

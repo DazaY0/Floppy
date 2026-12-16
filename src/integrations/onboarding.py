@@ -333,6 +333,14 @@ ONBOARDING_SOURCES: tuple[OnboardingSource, ...] = (
         upload_field_name="imdb_csv",
     ),
     OnboardingSource(
+        "queue",
+        (MOVIE, TV),
+        "upload",
+        tags=("screen",),
+        connect_url_name="import_queue",
+        upload_field_name="queue_csv",
+    ),
+    OnboardingSource(
         "goodreads",
         (BOOK,),
         "upload",

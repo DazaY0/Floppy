@@ -303,6 +303,10 @@ SOURCES_CONFIG = {
         "name": "TV Time",
         "logo": static("img/tvtime-logo.png"),
     },
+    "queue": {
+        "name": "Queue",
+        "logo": static("img/queue-logo.svg"),
+    },
     "wetrakr": {
         "name": "WeTrakr",
         "logo": static("img/wetrakr-logo.svg"),

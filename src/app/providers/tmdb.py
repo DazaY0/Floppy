@@ -478,6 +478,69 @@ def search(media_type, query, page, language=None):
     return data
 
 
+def search_multi(query, page=1, language=None):
+    """Search for movies and TV shows together on TMDB."""
+    cache_key = (
+        f"search_multi_{Sources.TMDB.value}_{query}_{page}"
+        f"{_language_suffix(language)}"
+    )
+    data = cache.get(cache_key)
+
+    if data is None:
+        url = f"{base_url}/search/multi"
+
+        params = {
+            **base_params(language),
+            "query": query,
+            "page": page,
+        }
+
+        if settings.TMDB_NSFW:
+            params["include_adult"] = "true"
+
+        try:
+            response = services.api_request(
+                Sources.TMDB.value,
+                "GET",
+                url,
+                params=params,
+            )
+        except requests.exceptions.HTTPError as error:
+            handle_error(error)
+
+        allowed_types = {MediaTypes.MOVIE.value, MediaTypes.TV.value}
+        results = [
+            {
+                "media_id": media["id"],
+                "source": Sources.TMDB.value,
+                "media_type": media["media_type"],
+                "title": get_title(media),
+                "original_title": get_original_title(media),
+                "localized_title": get_localized_title(media),
+                "image": get_image_url(media.get("poster_path")),
+                "year": get_year(media),
+                "origin_country": media.get("origin_country") or [],
+                "popularity": float(media.get("popularity") or 0),
+                "vote_count": int(media.get("vote_count") or 0),
+            }
+            for media in response.get("results", [])
+            if media.get("media_type") in allowed_types
+        ]
+
+        total_results = response.get("total_results", len(results))
+        per_page = 20  # TMDB always returns 20 results per page
+        data = helpers.format_search_response(
+            page,
+            per_page,
+            total_results,
+            results,
+        )
+
+        cache.set(cache_key, data, SEARCH_CACHE_TIMEOUT)
+
+    return data
+
+
 def find(external_id, external_source, language=None):
     """Search for media on TMDB."""
     cache_key = (

@@ -2148,6 +2148,7 @@ class User(AbstractUser):
                 "Import from Hardcover Account",
             ],
             "storygraph": ["Import from StoryGraph"],
+            "queue": ["Import from Queue"],
             "listenbrainz": ["Import from ListenBrainz"],
             "youtube": [
                 "Import from YouTube Takeout",

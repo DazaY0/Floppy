@@ -402,6 +402,7 @@ class ImportDataViewTests(TestCase):
             "import_playnite",
             "import_grouvee",
             "import_imdb",
+            "import_queue",
             "import_goodreads",
             "import_hardcover",
             "import_storygraph",

@@ -338,6 +338,7 @@ FILE_IMPORT_EXTENSIONS = {
     "playnite": (".csv",),
     "grouvee": (".json", ".zip"),
     "imdb": (".csv",),
+    "queue": (".csv",),
     "goodreads": (".csv",),
     "hardcover": (".csv",),
     "storygraph": (".csv",),

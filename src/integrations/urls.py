@@ -163,6 +163,7 @@ urlpatterns = [
         name="jellyfin_playback_reporting_import",
     ),
     path("import/imdb", views.import_imdb, name="import_imdb"),
+    path("import/queue", views.import_queue, name="import_queue"),
     path("import/goodreads", views.import_goodreads, name="import_goodreads"),
     path("import/hardcover", views.import_hardcover, name="import_hardcover"),
     path("import/storygraph", views.import_storygraph, name="import_storygraph"),

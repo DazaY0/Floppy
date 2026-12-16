@@ -57,6 +57,7 @@ _FILE_IMPORTS = {
     "playnite": ("import_playnite", "Playnite CSV"),
     "grouvee": ("import_grouvee", "Grouvee export (JSON or zip)"),
     "imdb": ("import_imdb", "IMDB CSV"),
+    "queue": ("import_queue", "Queue CSV"),
     "goodreads": ("import_goodreads", "Goodreads CSV"),
     "hardcover": ("import_hardcover", "Hardcover CSV"),
     "storygraph": ("import_storygraph", "StoryGraph CSV"),
@@ -94,7 +95,7 @@ class ImportDispatchView(drf_views.APIView):
     Username services (mal, anilist, kitsu, steam) take {"username", "mode"}.
     Token services (mangabaka) take {"token", "mode"} and never a username.
     File services (yamtrack, trakt-collection, trakt-export, hltb, grouvee,
-    imdb, goodreads, hardcover, storygraph, youtube-takeout, listenbrainz) take a multipart upload in the
+    imdb, queue, goodreads, hardcover, storygraph, youtube-takeout, listenbrainz) take a multipart upload in the
     "file" field plus an optional "mode". Returns 202 with a task_id pollable at
     /api/v1/tasks/{task_id}. Recurring schedules stay web-only.
     """

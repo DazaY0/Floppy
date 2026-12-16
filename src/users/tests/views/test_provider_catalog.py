@@ -184,6 +184,7 @@ class ProviderSettingsTests(TestCase):
             "yamtrack_native",
             "storygraph",
             "tvtime",
+            "queue",
             "listenbrainz",
         ):
             with self.subTest(slug=slug):

@@ -76,6 +76,7 @@ _LAZY_IMPORTERS = frozenset(
         "plex",
         "pocketcasts",
         "psn",
+        "queue",
         "radarr",
         "simkl",
         "sonarr",
@@ -1014,6 +1015,12 @@ def import_tvtime_shows(file, user_id, mode):
 def import_tvtime_movies(file, user_id, mode):
     """Celery task for importing movie watch activity from a TV Time CSV."""
     return _run_file_import(_importer("tvtime").importer_movies, file, user_id, mode)
+
+
+@shared_task(name="Import from Queue")
+def import_queue(file, user_id, mode):
+    """Celery task for importing watch history and comments from a Queue CSV."""
+    return _run_file_import(_importer("queue").importer, file, user_id, mode)
 
 
 @shared_task(name="Import from Plex")

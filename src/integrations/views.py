@@ -4735,6 +4735,36 @@ def import_storygraph(request):
 
 
 @require_POST
+def import_queue(request):
+    """View for importing movies, TV shows, watchlist items, and comments from Queue CSV."""
+    file = request.FILES.get("queue_csv")
+
+    if not file:
+        messages.error(request, "Queue CSV file is required.")
+        return _integration_redirect(request, connected_slug="queue")
+
+    staged_file = _stage_upload_or_message(request, file, "Queue CSV")
+    if staged_file is None:
+        return _integration_redirect(request, connected_slug="queue")
+
+    mode = request.POST.get("mode", "new")
+    if _queue_staged_task_or_message(
+        request,
+        tasks.import_queue,
+        user_id=request.user.id,
+        file=staged_file,
+        mode=mode,
+        staged_paths=(staged_file,),
+    ) is False:
+        return _integration_redirect(request, connected_slug="queue")
+    messages.info(
+        request,
+        "The task to import media from Queue CSV file has been queued.",
+    )
+    return _integration_redirect(request, connected_slug="queue")
+
+
+@require_POST
 def import_listenbrainz(request):
     """View for importing listening history from a ListenBrainz export."""
     file = request.FILES.get("listenbrainz_export")

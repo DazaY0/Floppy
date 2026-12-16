@@ -1752,3 +1752,8 @@ MangaBaka scheduled imports (issue #1635, 2026-12-01): `provider_views.ACCOUNT_C
 feeds the shared connection card; `provider_ui._mangabaka_sources` and `provider_forms` (`mangabaka_import`)
 feed the shared `ProviderFileImportView` on web and Expo; `integrations.views` (`mangabaka_connect`,
 `mangabaka_disconnect`, `import_mangabaka`) handles the posts.
+
+Queue import: `src/users/provider_ui.py` (`FILE_IMPORTS["queue"]`) feeds the shared `ProviderFileImportView`
+on web and Expo (with `src/templates/users/components/provider_import.html` fallback and `src/static/img/queue-logo.svg`
+for its icon); `src/integrations/imports/queue.py` reads the Queue CSV export, ignores reaction ratings, and
+preserves comments in `notes`. Web/iOS/Android: server-render and API tests checked; browser/simulator runtime not verified in this environment.
