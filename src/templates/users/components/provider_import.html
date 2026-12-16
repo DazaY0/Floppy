@@ -3330,7 +3330,7 @@
 {% else %}
         <div class="{% if provider_tab != 'import' %}bg-[var(--color-surface-strong)] p-4 rounded-lg{% endif %}">
           <div class="flex items-center mb-3">{% if provider_tab != 'import' %}{% source_display "queue" %}{% endif %}{% include "users/components/import_upload_badge.html" %}</div>
-          <p class="text-sm text-[var(--color-text-muted)] mb-3">{% translate "Import movies, TV shows, watchlist items and comments from a Queue CSV export. Reactions are imported as watched without a numeric rating." %}</p>
+          <p class="text-sm text-[var(--color-text-muted)] mb-3">{% translate "Import movies, TV shows, watchlist items, ratings and comments from a Queue CSV export (Dislike=3, Meh=5, Like=8, Love=10)." %}</p>
           <form method="post"
                 action="{% url 'import_queue' %}"
                 enctype="multipart/form-data">

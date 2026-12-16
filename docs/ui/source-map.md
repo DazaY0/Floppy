@@ -1755,5 +1755,5 @@ feed the shared `ProviderFileImportView` on web and Expo; `integrations.views` (
 
 Queue import: `src/users/provider_ui.py` (`FILE_IMPORTS["queue"]`) feeds the shared `ProviderFileImportView`
 on web and Expo (with `src/templates/users/components/provider_import.html` fallback and `src/static/img/queue-logo.svg`
-for its icon); `src/integrations/imports/queue.py` reads the Queue CSV export, ignores reaction ratings, and
-preserves comments in `notes`. Web/iOS/Android: server-render and API tests checked; browser/simulator runtime not verified in this environment.
+for its icon); `src/integrations/imports/queue.py` reads the Queue CSV export, maps reaction ratings
+(`Dislike=3`, `Meh=5`, `Like=8`, `Love=10`), and preserves comments in `notes`. Web/iOS/Android: server-render and API tests checked; browser/simulator runtime not verified in this environment.

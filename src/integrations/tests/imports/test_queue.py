@@ -1,6 +1,7 @@
 import csv
 import io
 from datetime import UTC, datetime
+from decimal import Decimal
 from http import HTTPStatus as HTTP  # noqa: N814
 from unittest.mock import patch
 
@@ -156,7 +157,7 @@ class QueueImporterTests(TestCase):
 
     @patch("integrations.imports.queue.QueueImporter._get_metadata")
     @patch("app.providers.tmdb.search_multi")
-    def test_actions_ignore_ratings_and_preserve_comments_and_utc_timestamps(
+    def test_actions_map_ratings_and_preserve_comments_and_utc_timestamps(
         self,
         mock_search_multi,
         mock_get_metadata,
@@ -171,6 +172,7 @@ class QueueImporterTests(TestCase):
             ),
             "Speak No Evil": _search_result(833339, "movie", "Speak No Evil"),
             "Vampire Hunter D": _search_result(15999, "movie", "Vampire Hunter D"),
+            "Watched Film": _search_result(9003, "movie", "Watched Film"),
             "Dexter": _search_result(1405, "tv", "Dexter"),
             "JoJo's Bizarre Adventure": _search_result(
                 45790,
@@ -201,6 +203,7 @@ class QueueImporterTests(TestCase):
                 ("LOVE", "The Shawshank Redemption", "2025-01-06 22:28:10.620669", ""),
                 ("DISLIKE", "Speak No Evil", "2025-09-13 22:33:10.60513", multiline_comment),
                 ("QUEUE", "Vampire Hunter D", "2025-02-05 23:05:42.851703", ""),
+                ("WATCHED", "Watched Film", "2025-02-10 12:00:00", ""),
                 ("WATCHING", "Dexter", "2025-09-09 22:08:58.535767", ""),
                 ("LOVE", "JoJo's Bizarre Adventure", "2025-01-06 22:27:45.960553", emoji_comment),
                 ("PAUSED", "Paused Show", "2025-03-01 10:00:00", "On break"),
@@ -212,20 +215,23 @@ class QueueImporterTests(TestCase):
         with patch.object(TV, "_completed") as mock_tv_completed:
             counts, warnings = importer(csv_file, self.user, "new")
 
-        self.assertEqual(counts[MediaTypes.MOVIE.value], 6)
+        self.assertEqual(counts[MediaTypes.MOVIE.value], 7)
         self.assertEqual(counts[MediaTypes.TV.value], 3)
         self.assertIn("unrecognized Queue action 'UNKNOWN'", warnings)
         # Only JoJo's Bizarre Adventure is Completed among TV rows.
         mock_tv_completed.assert_called_once()
 
-        # Ratings must ALWAYS be ignored (score is None for LOVE/LIKE/MEH/DISLIKE).
-        for movie in Movie.objects.filter(user=self.user):
-            self.assertIsNone(movie.score)
-        for tv in TV.objects.filter(user=self.user):
-            self.assertIsNone(tv.score)
+        american_beauty = Movie.objects.get(user=self.user, item__media_id="14")
+        self.assertEqual(american_beauty.status, Status.COMPLETED.value)
+        self.assertEqual(american_beauty.score, Decimal("8.0"))
+
+        drop = Movie.objects.get(user=self.user, item__media_id="100")
+        self.assertEqual(drop.status, Status.COMPLETED.value)
+        self.assertEqual(drop.score, Decimal("5.0"))
 
         shawshank = Movie.objects.get(user=self.user, item__media_id="278")
         self.assertEqual(shawshank.status, Status.COMPLETED.value)
+        self.assertEqual(shawshank.score, Decimal("10.0"))
         self.assertEqual(shawshank.progress, 1)
         self.assertEqual(
             shawshank.end_date,
@@ -234,20 +240,28 @@ class QueueImporterTests(TestCase):
 
         speak_no_evil = Movie.objects.get(user=self.user, item__media_id="833339")
         self.assertEqual(speak_no_evil.status, Status.COMPLETED.value)
+        self.assertEqual(speak_no_evil.score, Decimal("3.0"))
         self.assertEqual(speak_no_evil.notes, multiline_comment)
 
         vampire = Movie.objects.get(user=self.user, item__media_id="15999")
         self.assertEqual(vampire.status, Status.PLANNING.value)
+        self.assertIsNone(vampire.score)
         self.assertIsNone(vampire.end_date)
         self.assertEqual(vampire.progress, 0)
 
+        watched = Movie.objects.get(user=self.user, item__media_id="9003")
+        self.assertEqual(watched.status, Status.COMPLETED.value)
+        self.assertIsNone(watched.score)
+
         dropped = Movie.objects.get(user=self.user, item__media_id="9002")
         self.assertEqual(dropped.status, Status.DROPPED.value)
+        self.assertIsNone(dropped.score)
         self.assertEqual(dropped.notes, "Not for me")
         self.assertIsNone(dropped.end_date)
 
         dexter = TV.objects.get(user=self.user, item__media_id="1405")
         self.assertEqual(dexter.status, Status.IN_PROGRESS.value)
+        self.assertIsNone(dexter.score)
         self.assertEqual(
             dexter.history.latest().history_date,
             datetime(2025, 9, 9, 22, 8, 58, 535767, tzinfo=UTC),
@@ -255,6 +269,7 @@ class QueueImporterTests(TestCase):
 
         jojo = TV.objects.get(user=self.user, item__media_id="45790")
         self.assertEqual(jojo.status, Status.COMPLETED.value)
+        self.assertEqual(jojo.score, Decimal("10.0"))
         self.assertEqual(jojo.notes, emoji_comment)
         self.assertEqual(
             jojo.history.latest().history_date,
@@ -263,6 +278,7 @@ class QueueImporterTests(TestCase):
 
         paused = TV.objects.get(user=self.user, item__media_id="9001")
         self.assertEqual(paused.status, Status.PAUSED.value)
+        self.assertIsNone(paused.score)
         self.assertEqual(paused.notes, "On break")
 
     @override_settings(TMDB_LANG="de-DE")
@@ -376,7 +392,7 @@ class QueueImporterTests(TestCase):
         movie = Movie.objects.get(user=self.user, item__media_id="8587")
         self.assertEqual(movie.status, Status.COMPLETED.value)
         self.assertEqual(movie.notes, "Original watch\n\nSecond note")
-        self.assertIsNone(movie.score)
+        self.assertEqual(movie.score, Decimal("8.0"))
 
     @patch("integrations.imports.queue.QueueImporter._get_metadata")
     @patch("app.providers.tmdb.search_multi")
@@ -439,7 +455,7 @@ class QueueImporterTests(TestCase):
         self.assertEqual(existing.status, Status.PLANNING.value)
         self.assertEqual(existing.score, 8)
 
-        # "overwrite" mode replaces Fight Club with Completed, score=None, new notes.
+        # "overwrite" mode replaces Fight Club with Completed, score=10, new notes.
         overwrite_csv = io.BytesIO(
             _build_queue_csv(
                 ("LOVE", "Fight Club", "2025-01-06 22:00:00", "Updated note"),
@@ -450,7 +466,7 @@ class QueueImporterTests(TestCase):
         replaced = Movie.objects.get(user=self.user, item=item)
         self.assertEqual(replaced.status, Status.COMPLETED.value)
         self.assertEqual(replaced.notes, "Updated note")
-        self.assertIsNone(replaced.score)
+        self.assertEqual(replaced.score, Decimal("10.0"))
 
     @patch("app.services.grouped_anime.AnimeRouteResolver.route_for_show", return_value="grouped")
     @patch("integrations.imports.queue.QueueImporter._get_metadata")

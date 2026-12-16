@@ -225,7 +225,7 @@ IMPORT_DESCRIPTIONS = {
     "psn": "Sync played games and hours from PlayStation.",
     "nintendo": "Sync played games and hours from Nintendo Switch.",
     "imdb": "Import ratings from IMDB.",
-    "queue": "Import watched titles, watchlist and comments from a Queue CSV export.",
+    "queue": "Import watched titles, ratings, watchlist and comments from a Queue CSV export.",
     "tvtime": "Import watch history from a TV Time data export.",
     "wetrakr": "Import history, ratings, notes and lists from WeTrakr.",
     "goodreads": "Import a backup from Goodreads.",

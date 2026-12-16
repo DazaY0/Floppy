@@ -1,11 +1,11 @@
-"""Import watch history, watchlist items, and comments from a Queue CSV export.
+"""Import watch history, ratings, watchlist items, and comments from a Queue CSV export.
 
 Queue (queue.co) exports a flat CSV with columns:
 ``action,title,m_updated_at,comment``.
 
-Queue uses coarse reaction labels (``LOVE``, ``LIKE``, ``MEH``, ``DISLIKE``)
-rather than granular numeric ratings, so reactions are imported as watched
-(``Completed``) without setting ``score``. Comments are preserved in ``notes``.
+Queue reaction labels map to preset 0-10 scores (``DISLIKE=3``, ``MEH=5``,
+``LIKE=8``, ``LOVE=10``) and ``Completed`` status; watchlist/progress/other
+actions leave ``score`` unset. Comments are preserved in ``notes``.
 """
 
 import io
@@ -13,6 +13,7 @@ import logging
 from collections import defaultdict
 from csv import DictReader
 from datetime import UTC, datetime
+from decimal import Decimal
 
 import requests
 from billiard.exceptions import SoftTimeLimitExceeded
@@ -43,6 +44,13 @@ ACTION_STATUS_MAP = {
     "WATCHING": Status.IN_PROGRESS.value,
     "DROPPED": Status.DROPPED.value,
     "PAUSED": Status.PAUSED.value,
+}
+
+ACTION_SCORE_MAP = {
+    "DISLIKE": Decimal(3),
+    "MEH": Decimal(5),
+    "LIKE": Decimal(8),
+    "LOVE": Decimal(10),
 }
 
 _STATUS_PRECEDENCE = {
@@ -200,6 +208,7 @@ class QueueImporter(TraktMetadataResolverMixin):
                 {
                     "title": title,
                     "status": status,
+                    "score": ACTION_SCORE_MAP.get(action),
                     "updated_at": updated_at,
                     "comment": comment,
                 },
@@ -226,6 +235,7 @@ class QueueImporter(TraktMetadataResolverMixin):
                 {
                     "title": winner["title"],
                     "status": winner["status"],
+                    "score": winner["score"],
                     "updated_at": winner["updated_at"],
                     "comment": "\n\n".join(merged_comments),
                 },
@@ -326,6 +336,7 @@ class QueueImporter(TraktMetadataResolverMixin):
                 item=item,
                 user=self.user,
                 status=status,
+                score=entry["score"],
                 progress=1 if status == Status.COMPLETED.value else 0,
                 start_date=start_date,
                 end_date=end_date,
@@ -336,6 +347,7 @@ class QueueImporter(TraktMetadataResolverMixin):
                 item=item,
                 user=self.user,
                 status=status,
+                score=entry["score"],
                 notes=entry["comment"],
             )
             if status == Status.COMPLETED.value and updated_at is not None:
