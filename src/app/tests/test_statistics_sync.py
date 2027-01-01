@@ -1417,3 +1417,184 @@ class UrgentSyncTests(StatisticsSyncTestCase):
             enqueue.call_args.kwargs["kwargs"],
             {"urgent": True, "priority_range": "Last 12 Months"},
         )
+
+
+class WorkerUrlconfSyncTests(StatisticsSyncTestCase):
+    """Statistics sync runs inside Celery workers with empty ``config.celery_urls``."""
+
+    def test_run_sync_succeeds_under_celery_urls_with_artwork_and_game_platforms(self):
+        from app.models import Game
+
+        movie_item = Item.objects.create(
+            media_id="worker-movie-1",
+            source=Sources.TMDB.value,
+            media_type=MediaTypes.MOVIE.value,
+            title="Worker Artwork Movie",
+            runtime_minutes=120,
+            image="https://example.com/movie-poster.jpg",
+            genres=["Drama"],
+        )
+        Movie.objects.create(
+            user=self.user,
+            item=movie_item,
+            status=Status.COMPLETED.value,
+            end_date=timezone.now(),
+            score=8,
+        )
+        game_item = Item.objects.create(
+            media_id="worker-game-1",
+            source=Sources.IGDB.value,
+            media_type=MediaTypes.GAME.value,
+            title="Worker Platform Game",
+            image="https://example.com/game-cover.jpg",
+            platforms=["PlayStation 5"],
+            genres=["RPG"],
+        )
+        Game.objects.create(
+            user=self.user,
+            item=game_item,
+            status=Status.COMPLETED.value,
+            end_date=timezone.now(),
+            progress=180,
+            score=9,
+        )
+
+        with override_settings(ROOT_URLCONF="config.celery_urls"):
+            result = statistics_sync.run_sync(self.user.id)
+
+        self.assertEqual(result["status"], "done")
+        all_time = result["published"]["All Time"]
+        platforms = all_time["game_consumption"]["platform_breakdown"]
+        self.assertTrue(platforms)
+        self.assertTrue(platforms[0]["contributors"][0]["href"].startswith("/details/"))
+        self.assertIn("worker-game-1", platforms[0]["contributors"][0]["href"])
+        rankings = all_time["rankings"]["content"]
+        self.assertTrue(rankings["movie"][0]["href"].startswith("/details/"))
+
+    def test_worker_reverse_matches_django_reverse_for_all_routes(self):
+        from app.templatetags import app_tags
+
+        cases = [
+            (
+                "media_details",
+                None,
+                {
+                    "source": "tmdb",
+                    "media_type": "movie",
+                    "media_id": "123",
+                    "title": "dune-part-two",
+                },
+            ),
+            (
+                "season_details",
+                None,
+                {
+                    "source": "tmdb",
+                    "media_id": "456",
+                    "title": "severance",
+                    "season_number": 2,
+                },
+            ),
+            (
+                "anime_season_details",
+                None,
+                {
+                    "source": "tmdb",
+                    "media_id": "789",
+                    "title": "frieren",
+                    "season_number": 1,
+                },
+            ),
+            (
+                "episode_details",
+                None,
+                {
+                    "source": "tmdb",
+                    "media_id": "456",
+                    "title": "severance",
+                    "season_number": 2,
+                    "episode_number": 1,
+                },
+            ),
+            (
+                "anime_episode_details",
+                None,
+                {
+                    "source": "tmdb",
+                    "media_id": "789",
+                    "title": "frieren",
+                    "season_number": 1,
+                    "episode_number": 3,
+                },
+            ),
+            (
+                "anime_next_episode",
+                None,
+                {"media_id": "52991", "title": "frieren"},
+            ),
+            (
+                "music_artist_details",
+                None,
+                {"artist_id": 12, "artist_slug": "radiohead"},
+            ),
+            (
+                "music_album_details",
+                None,
+                {
+                    "artist_id": 12,
+                    "artist_slug": "radiohead",
+                    "album_id": 34,
+                    "album_slug": "ok-computer",
+                },
+            ),
+            (
+                "music_track_details",
+                None,
+                {
+                    "artist_id": 12,
+                    "artist_slug": "radiohead",
+                    "album_id": 34,
+                    "album_slug": "ok-computer",
+                    "track_id": 56,
+                    "track_slug": "paranoid-android",
+                },
+            ),
+            ("podcast_show_detail", [7], None),
+            (
+                "person_detail",
+                None,
+                {"source": "tmdb", "person_id": "99", "name": "denis-villeneuve"},
+            ),
+            (
+                "studio_detail",
+                None,
+                {"source": "tmdb", "studio_id": "42", "name": "a24"},
+            ),
+            ("history", None, None),
+            ("home", None, None),
+        ]
+
+        for name, args, kwargs in cases:
+            with self.subTest(name=name):
+                with override_settings(ROOT_URLCONF="config.urls"):
+                    expected = app_tags.reverse(name, args=args, kwargs=kwargs)
+                with override_settings(ROOT_URLCONF="config.celery_urls"):
+                    actual = app_tags.reverse(name, args=args, kwargs=kwargs)
+                self.assertEqual(actual, expected)
+
+        with override_settings(
+            ROOT_URLCONF="config.celery_urls",
+            FORCE_SCRIPT_NAME="/floppy",
+        ):
+            self.assertEqual(
+                app_tags.reverse(
+                    "media_details",
+                    kwargs={
+                        "source": "tmdb",
+                        "media_type": "movie",
+                        "media_id": "123",
+                        "title": "dune",
+                    },
+                ),
+                "/floppy/details/tmdb/movie/123/dune",
+            )

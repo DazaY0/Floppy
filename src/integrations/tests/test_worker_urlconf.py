@@ -32,6 +32,7 @@ import django
 django.setup()
 from django.conf import settings
 
+from app.templatetags import app_tags
 from integrations import plex_cover
 from integrations.imports import trakt
 
@@ -40,6 +41,19 @@ print(json.dumps({
     "allauth_installed": "allauth" in settings.INSTALLED_APPS,
     "trakt_redirect_uri": trakt._refresh_redirect_uri(),
     "plex_cover_url": plex_cover.build_cover_proxy_url(1, "machine", "/thumb/1"),
+    "media_url": app_tags.media_url({
+        "source": "igdb",
+        "media_type": "game",
+        "media_id": "119171",
+        "title": "Baldurs Gate 3",
+    }),
+    "music_album_url": app_tags.music_album_url({
+        "id": 34,
+        "title": "OK Computer",
+        "artist_id": 12,
+        "artist_name": "Radiohead",
+    }),
+    "podcast_url": app_tags.reverse("podcast_show_detail", args=[7]),
 }))
 """
         environment = os.environ.copy()
@@ -69,3 +83,12 @@ print(json.dumps({
         self.assertTrue(
             built["plex_cover_url"].startswith(plex_cover.PROXY_PATH_PREFIX),
         )
+        self.assertEqual(
+            built["media_url"],
+            "/details/igdb/game/119171/baldurs-gate-3",
+        )
+        self.assertEqual(
+            built["music_album_url"],
+            "/details/music/artist/12/radiohead/album/34/ok-computer/",
+        )
+        self.assertEqual(built["podcast_url"], "/podcast/show/7/")

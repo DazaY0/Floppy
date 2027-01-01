@@ -3,6 +3,7 @@ import re
 from datetime import date, datetime, time, timedelta
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import quote
 from uuid import uuid4
 
 from django import template
@@ -13,6 +14,7 @@ from django.urls import reverse as _django_reverse
 from django.utils import formats, timezone
 from django.utils.dateparse import parse_date
 from django.utils.html import format_html
+from django.utils.http import RFC3986_SUBDELIMS, escape_leading_slashes
 from django.utils.translation import (
     get_language,
     get_language_info,
@@ -47,19 +49,77 @@ from users.templatetags.user_tags import (
 )
 
 
+def _worker_app_path(path: str = "") -> str:
+    """Return an absolute app path matching ``reverse()`` inside Celery workers."""
+    prefix = get_script_prefix()
+    if prefix == "/" and settings.FORCE_SCRIPT_NAME:
+        prefix = settings.FORCE_SCRIPT_NAME.rstrip("/") + "/"
+    return escape_leading_slashes(
+        quote(prefix + path, safe=RFC3986_SUBDELIMS + "/~:@"),
+    )
+
+
+def _worker_reverse(viewname, args=None, kwargs=None) -> str | None:
+    """Resolve core app routes without loading ``config.urls`` (no allauth in workers)."""
+    kw = kwargs or {}
+    try:
+        if viewname == "media_details":
+            path = f"details/{kw['source']}/{kw['media_type']}/{kw['media_id']}/{kw['title']}"
+        elif viewname == "season_details":
+            path = f"details/{kw['source']}/tv/{kw['media_id']}/{kw['title']}/season/{kw['season_number']}"
+        elif viewname == "anime_season_details":
+            path = f"details/{kw['source']}/anime/{kw['media_id']}/{kw['title']}/season/{kw['season_number']}"
+        elif viewname == "episode_details":
+            path = f"details/{kw['source']}/tv/{kw['media_id']}/{kw['title']}/season/{kw['season_number']}/episode/{kw['episode_number']}"
+        elif viewname == "anime_episode_details":
+            path = f"details/{kw['source']}/anime/{kw['media_id']}/{kw['title']}/season/{kw['season_number']}/episode/{kw['episode_number']}"
+        elif viewname == "anime_next_episode":
+            path = f"details/mal/anime/{kw['media_id']}/{kw['title']}/next-episode"
+        elif viewname == "music_artist_details":
+            path = f"details/music/artist/{kw['artist_id']}/{kw['artist_slug']}/"
+        elif viewname == "music_album_details":
+            path = f"details/music/artist/{kw['artist_id']}/{kw['artist_slug']}/album/{kw['album_id']}/{kw['album_slug']}/"
+        elif viewname == "music_track_details":
+            path = f"details/music/artist/{kw['artist_id']}/{kw['artist_slug']}/album/{kw['album_id']}/{kw['album_slug']}/track/{kw['track_id']}/{kw['track_slug']}/"
+        elif viewname == "podcast_show_detail":
+            show_id = args[0] if args else kw["show_id"]
+            path = f"podcast/show/{show_id}/"
+        elif viewname == "person_detail":
+            path = f"person/{kw['source']}/{kw['person_id']}/{kw['name']}"
+        elif viewname == "studio_detail":
+            path = f"studio/{kw['source']}/{kw['studio_id']}/{kw['name']}"
+        elif viewname == "history":
+            path = "history"
+        elif viewname == "home":
+            path = ""
+        else:
+            return None
+    except (KeyError, IndexError, TypeError):
+        return None
+    return _worker_app_path(path)
+
+
 @lru_cache(maxsize=8192)
 def _reverse_cached(viewname, kwargs_items):
     return _django_reverse(viewname, kwargs=dict(kwargs_items))
 
 
-def reverse(viewname, kwargs=None, **rest):
-    """Resolve URLs; a card grid repeats the same few thousand names."""
-    if kwargs and not rest:
+def reverse(viewname, args=None, kwargs=None, **rest):
+    """Resolve URLs; a card grid repeats the same few thousand names.
+
+    Celery workers set ``ROOT_URLCONF = "config.celery_urls"`` (empty) and omit
+    allauth, so resolve core routes directly when running under the worker urlconf.
+    """
+    if settings.ROOT_URLCONF == "config.celery_urls" and not rest:
+        worker_url = _worker_reverse(viewname, args=args, kwargs=kwargs)
+        if worker_url is not None:
+            return worker_url
+    if kwargs and not args and not rest:
         try:
             return _reverse_cached(viewname, tuple(sorted(kwargs.items())))
         except TypeError:  # unhashable kwarg value
             pass
-    return _django_reverse(viewname, kwargs=kwargs, **rest)
+    return _django_reverse(viewname, args=args, kwargs=kwargs, **rest)
 
 
 register = template.Library()

@@ -5,7 +5,6 @@ from urllib.parse import urlencode
 
 from django.apps import apps
 from django.db.models import F
-from django.urls import reverse
 from django.utils.translation import gettext, ngettext
 
 from app import stats_utils
@@ -129,7 +128,7 @@ def _podcast_href(show):
             }
         )
     return (
-        reverse("podcast_show_detail", args=[show["show_id"]])
+        app_tags.reverse("podcast_show_detail", args=[show["show_id"]])
         if show.get("show_id")
         else ""
     )
@@ -217,7 +216,7 @@ def _most_engaged(data, media_type):
 def _person_card(key, label, row, title_count):
     source, person_id = row.get("source"), row.get("person_id")
     href = (
-        reverse(
+        app_tags.reverse(
             "person_detail",
             kwargs={
                 "source": source,
@@ -419,7 +418,7 @@ def _history_moments(highlights, user):
             label,
             entry,
             date_label % {"year": year} if year else "",
-            f"{reverse('history')}?{urlencode(params)}",
+            f"{app_tags.reverse('history')}?{urlencode(params)}",
         )
 
 
