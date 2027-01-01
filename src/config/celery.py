@@ -238,7 +238,7 @@ def _trigger_solo_warm_shutdown():
 
 
 @task_postrun.connect
-def _recycle_solo_worker_if_needed(task=None, **_kwargs):
+def _recycle_solo_worker_if_needed(task=None, retval=None, **_kwargs):
     """Retire a solo-pool worker cleanly once it crosses its task or RSS cap."""
     global _solo_tasks_run, _solo_recycle_requested  # noqa: PLW0603
 
@@ -250,7 +250,11 @@ def _recycle_solo_worker_if_needed(task=None, **_kwargs):
     if request is not None and getattr(request, "is_eager", False):
         return
 
-    _solo_tasks_run += 1
+    # No-op deferrals/busy skips do not allocate meaningful work; counting them
+    # would churn a solo worker in a restart loop while waiting on another task.
+    no_op = isinstance(retval, dict) and retval.get("status") in ("deferred", "busy")
+    if not no_op:
+        _solo_tasks_run += 1
     if time.monotonic() - _solo_started_at < _SOLO_MIN_UPTIME_SECONDS:
         return
 

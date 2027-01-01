@@ -67,3 +67,33 @@ class CeleryGCImageTests(SimpleTestCase):
 
         self.collect.assert_called_once_with()
         self.freeze.assert_called_once_with()
+
+
+class SoloWorkerRecycleTests(SimpleTestCase):
+    def setUp(self):
+        self.enterContext(patch.dict("os.environ", {"FLOPPY_CELERY_POOL": "solo"}))
+        self.enterContext(patch.object(celery, "_solo_tasks_run", 0))
+        self.enterContext(patch.object(celery, "_solo_recycle_requested", False))
+        self.enterContext(
+            patch.object(celery, "_solo_started_at", celery.time.monotonic() - 120)
+        )
+        self.enterContext(patch("config.celery.current_anon_rss_bytes", return_value=0))
+        self.timer = self.enterContext(patch("config.celery.threading.Timer"))
+
+    def test_noop_deferred_and_busy_results_do_not_count_toward_recycle_limit(self):
+        task = Mock(request=Mock(is_eager=False))
+        celery._recycle_solo_worker_if_needed(
+            task=task, retval={"status": "deferred", "published": {}}
+        )
+        celery._recycle_solo_worker_if_needed(
+            task=task, retval={"status": "busy", "published": {}}
+        )
+        self.assertEqual(celery._solo_tasks_run, 0)
+        self.timer.assert_not_called()
+
+    def test_real_task_result_increments_counter(self):
+        task = Mock(request=Mock(is_eager=False))
+        celery._recycle_solo_worker_if_needed(
+            task=task, retval={"status": "done", "published": {}}
+        )
+        self.assertEqual(celery._solo_tasks_run, 1)

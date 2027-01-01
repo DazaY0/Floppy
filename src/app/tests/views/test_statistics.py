@@ -3640,3 +3640,12 @@ class StatisticsOverlappingRangeNameTests(TestCase):
             },
             "Last 7 Days",
         )
+
+    def test_statistics_page_loads_cache_updater_in_head_for_boosted_nav(self):
+        """cache-updater.js must load in <head> so hx-boost Alpine init finds it."""
+        response = self.client.get(reverse("statistics"))
+        content = response.content.decode("utf-8")
+        head_end = content.index("</head>")
+        head = content[:head_end]
+        self.assertIn("js/cache-updater.js", head)
+        self.assertIn("ensureCacheUpdater()", content)

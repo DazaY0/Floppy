@@ -664,7 +664,11 @@ def _published_entry(user_id: int, range_name: str):
 
     entry = statistics_sync.load_snapshot(user_id, range_name)
     if entry is None or statistics_sync.entry_is_stale(entry, user_id=user_id):
-        statistics_sync.ensure_sync(user_id, urgent=entry is None)
+        statistics_sync.ensure_sync(
+            user_id,
+            urgent=entry is None,
+            priority_range=range_name if entry is None else None,
+        )
     return entry
 
 
@@ -1118,7 +1122,11 @@ def get_statistics_data(user, start_date, end_date, range_name=None):
             return data
     if stale:
         # A never-built range is the one case the user is waiting on.
-        statistics_sync.ensure_sync(user.id, urgent=entry is None)
+        statistics_sync.ensure_sync(
+            user.id,
+            urgent=entry is None,
+            priority_range=range_name if entry is None else None,
+        )
     if entry is None:
         data = _get_empty_statistics_data()
         data["statistics_building"] = True

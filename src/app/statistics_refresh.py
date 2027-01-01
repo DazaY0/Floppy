@@ -486,7 +486,11 @@ def schedule_statistics_refresh(
 
     if range_name not in PREDEFINED_RANGES:
         return False
-    return statistics_sync.ensure_sync(user_id, urgent=force)
+    return statistics_sync.ensure_sync(
+        user_id,
+        urgent=force,
+        priority_range=range_name if force else None,
+    )
 
 
 def schedule_all_ranges_refresh(

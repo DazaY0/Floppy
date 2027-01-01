@@ -201,6 +201,46 @@ def _pending_key(user_id: int) -> str:
     return f"stats:sync:pending:{user_id}"
 
 
+def _urgent_pending_key(user_id: int) -> str:
+    # Deduplicates viewer-requested urgent messages queued on the interactive
+    # lane so status polling never floods the queue or self-preempts a sync.
+    return f"stats:sync:urgent_pending:{user_id}"
+
+
+def _urgent_target_key(user_id: int) -> str:
+    # Remembers that a viewer is actively waiting (and optionally which range)
+    # so cache_status and task continuations preserve urgency across slices.
+    return f"stats:sync:urgent_target:{user_id}"
+
+
+_URGENT_ANY_TARGET = "__any__"
+
+
+def has_urgent_request(user_id: int) -> bool:
+    """Whether a viewer has an unresolved urgent Statistics request."""
+    return bool(user_id and cache.get(_urgent_target_key(user_id)))
+
+
+def _record_urgent_target(user_id: int, priority_range: str | None) -> None:
+    if not user_id:
+        return
+    valid_range = (
+        priority_range
+        if priority_range in HOT_RANGES or priority_range in HEAVY_RANGES
+        else _URGENT_ANY_TARGET
+    )
+    cache.set(_urgent_target_key(user_id), valid_range, timeout=_lease_seconds())
+
+
+def _get_urgent_target(user_id: int) -> str | None:
+    if not user_id:
+        return None
+    target = cache.get(_urgent_target_key(user_id))
+    if target in HOT_RANGES or target in HEAVY_RANGES:
+        return target
+    return None
+
+
 def _day_epoch_key(user_id: int) -> str:
     # Written without a TTL, so volatile-lru never evicts it: its absence means
     # the cache was flushed and every day payload has to be checked.
@@ -379,7 +419,10 @@ def request_manual_refresh(user, range_name: str) -> None:
     # A full sweep also makes the heavy ranges due now rather than after the
     # settling window.
     mark_aggregate(user.id, reason="manual_statistics_refresh", full_sweep=True)
-    transaction.on_commit(lambda: ensure_sync(user.id, urgent=True))
+    _record_urgent_target(user.id, range_name)
+    transaction.on_commit(
+        lambda: ensure_sync(user.id, urgent=True, priority_range=range_name)
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -387,7 +430,13 @@ def request_manual_refresh(user, range_name: str) -> None:
 # ---------------------------------------------------------------------------
 
 
-def ensure_sync(user_id: int, *, urgent: bool = False, scheduled=False) -> bool:
+def ensure_sync(
+    user_id: int,
+    *,
+    urgent: bool = False,
+    scheduled=False,
+    priority_range: str | None = None,
+) -> bool:
     """Queue a sync for the user unless one was queued moments ago.
 
     Losing this message is harmless: the reconciler finds unfinished work. The
@@ -403,14 +452,18 @@ def ensure_sync(user_id: int, *, urgent: bool = False, scheduled=False) -> bool:
     if _bulk_import_active(user_id) or (not urgent and interactive_request_active()):
         return False
     pending_seconds = _lease_seconds()
-    if scheduled:
+    if urgent:
+        _record_urgent_target(user_id, priority_range)
+        if sync_is_running(user_id):
+            return False
+        if not cache.add(_urgent_pending_key(user_id), True, pending_seconds):
+            return False
+    elif scheduled:
         # The shorter interactive gate would expire between reconciler ticks
         # and cannot show a message still waiting in the queue.
         if not cache.add(_pending_key(user_id), True, pending_seconds):
             return False
-    elif not urgent and not cache.add(
-        _gate_key(user_id), True, _enqueue_gate_seconds()
-    ):
+    elif not cache.add(_gate_key(user_id), True, _enqueue_gate_seconds()):
         return False
     try:
         from app.tasks_interactive import statistics_sync_task
@@ -424,11 +477,21 @@ def ensure_sync(user_id: int, *, urgent: bool = False, scheduled=False) -> bool:
         # keeps the interactive lane. Everything a playback merely marked is
         # bulk work on the background lane.
         queue = INTERACTIVE_QUEUE if urgent else BACKGROUND_QUEUE
-        statistics_sync_task.apply_async(args=[user_id], priority=priority, queue=queue)
+        task_kwargs = {}
+        if urgent:
+            task_kwargs["urgent"] = True
+        if priority_range:
+            task_kwargs["priority_range"] = priority_range
+        apply_kwargs = {"args": [user_id], "priority": priority, "queue": queue}
+        if task_kwargs:
+            apply_kwargs["kwargs"] = task_kwargs
+        statistics_sync_task.apply_async(**apply_kwargs)
     except Exception as exc:  # pragma: no cover - broker unavailable
         cache.delete(_gate_key(user_id))
         if scheduled:
             cache.delete(_pending_key(user_id))
+        if urgent:
+            cache.delete(_urgent_pending_key(user_id))
         logger.warning("stats_sync_enqueue_failed user_id=%s error=%s", user_id, exc)
         return False
     # Any successful publication counts as pending, so a mark that queued a
@@ -900,13 +963,20 @@ def _check_deadline(deadline) -> None:
         raise _OutOfTimeError
 
 
-def _yield_if_interactive(enabled: bool, user_id: int | None = None) -> None:
+def _yield_if_interactive(
+    enabled: bool, user_id: int | None = None, *, check_bulk_import: bool = False
+) -> None:
     if enabled and (
         interactive_request_active()
         or higher_priority_task_waiting(
             INTERACTIVE_QUEUE, settings.CELERY_TASK_PRIORITY_INTERACTIVE
         )
-        or (user_id is not None and _bulk_import_active(user_id))
+    ):
+        raise _OutOfTimeError
+    if (
+        (enabled or check_bulk_import)
+        and user_id is not None
+        and _bulk_import_active(user_id)
     ):
         raise _OutOfTimeError
 
@@ -928,16 +998,22 @@ def _check_range_fits(user_id: int, range_name: str, deadline, built_one: bool):
         raise _OutOfTimeError
 
 
-def _ordered_ranges(user, heavy_due: bool, only_ranges=None) -> list[str]:
+def _ordered_ranges(
+    user, heavy_due: bool, only_ranges=None, priority_range: str | None = None
+) -> list[str]:
     if only_ranges:
         return list(only_ranges)
     # The cheap ranges first, so a change shows up in seconds. A heavy default
     # range waits for changes to settle like the others (rebuilding All Time on
     # every pass while a backfill drains kept the worker busy for nothing), but
-    # goes first among them.
+    # goes first among them. When a viewer is waiting on a specific range, build
+    # that range first so the page finishes as soon as possible.
     preferred = getattr(user, "statistics_default_range", None)
-    ordered = list(HOT_RANGES)
-    if heavy_due and preferred in HEAVY_RANGES:
+    ordered = []
+    if priority_range in HOT_RANGES or priority_range in HEAVY_RANGES:
+        ordered.append(priority_range)
+    ordered.extend(name for name in HOT_RANGES if name not in ordered)
+    if heavy_due and preferred in HEAVY_RANGES and preferred not in ordered:
         ordered.append(preferred)
     if heavy_due:
         ordered.extend(name for name in HEAVY_RANGES if name not in ordered)
@@ -978,6 +1054,7 @@ def _build_days(
     dirty_tokens,
     *,
     yield_to_interactive=False,
+    check_bulk_import=False,
     lease_token: str | None = None,
 ) -> int:
     """Build day payloads in slices; clear each slice's dirty rows as it lands."""
@@ -987,7 +1064,9 @@ def _build_days(
     credit_hints = 0
     size = _slice_days()
     for offset in range(0, len(days), size):
-        _yield_if_interactive(yield_to_interactive, user.id)
+        _yield_if_interactive(
+            yield_to_interactive, user.id, check_bulk_import=check_bulk_import
+        )
         _check_deadline(deadline)
         if lease_token is not None and not _renew_lease(user.id, lease_token):
             raise _LostLeaseError
@@ -1135,6 +1214,8 @@ def run_sync(
     budget_seconds: float | None = None,
     only_ranges=None,
     takeover: bool = False,
+    urgent: bool = False,
+    priority_range: str | None = None,
 ) -> dict:
     """Bring a user's day payloads and range snapshots up to date.
 
@@ -1150,11 +1231,17 @@ def run_sync(
     """
     started = time.monotonic()
     deadline = None if budget_seconds is None else started + budget_seconds
-    yield_to_interactive = budget_seconds is not None and only_ranges is None
-    if yield_to_interactive and (
-        interactive_request_active() or _bulk_import_active(user_id)
+    check_bulk_import = budget_seconds is not None and only_ranges is None
+    yield_to_interactive = check_bulk_import and not urgent
+    if (yield_to_interactive and interactive_request_active()) or (
+        check_bulk_import and _bulk_import_active(user_id)
     ):
         return {"status": "deferred", "published": {}}
+    effective_priority = (
+        priority_range
+        if priority_range in HOT_RANGES or priority_range in HEAVY_RANGES
+        else None
+    )
     user_model = apps.get_model(settings.AUTH_USER_MODEL)
     user = user_model.objects.filter(pk=user_id).first()
     if user is None:
@@ -1289,47 +1376,19 @@ def run_sync(
 
         days_built = len(work_days)
         days_started = time.monotonic()
-        try:
-            credit_hints = _build_days(
-                user,
-                work_days,
-                deadline,
-                dirty_tokens,
-                yield_to_interactive=yield_to_interactive,
-                lease_token=lease_token,
-            )
-        finally:
-            days_seconds = time.monotonic() - days_started
-        if full:
-            with transaction.atomic():
-                _check_lease(user_id, lease_token)
-                cache.set(
-                    _day_epoch_key(user_id),
-                    state.full_sweep_requested_at.isoformat()
-                    if state.full_sweep_requested_at is not None
-                    else now.isoformat(),
-                    timeout=None,
-                )
-
-        snapshots = {
-            snapshot.range_name: snapshot
-            for snapshot in StatisticsSnapshot.objects.filter(user_id=user_id).only(
-                "range_name", "generation", "built_day", "schema_version"
-            )
-        }
-        # A schema bump must reach the heavy ranges too, even when the
-        # generation and day markers say they were synced already.
-        heavy_due = _heavy_due(state, now, full=full, today=today) or any(
-            snapshot.schema_version != SNAPSHOT_SCHEMA_VERSION
-            for snapshot in snapshots.values()
-        )
-
-        # Lookups the ranges of this pass share. In memory for this pass
-        # only: never cached, never published.
+        credit_hints = 0
         pass_memo: dict = {}
 
-        def needs_rebuild(range_name):
-            snapshot = snapshots.get(range_name)
+        def load_snapshots():
+            return {
+                snapshot.range_name: snapshot
+                for snapshot in StatisticsSnapshot.objects.filter(user_id=user_id).only(
+                    "range_name", "generation", "built_day", "schema_version"
+                )
+            }
+
+        def snapshot_needs_rebuild(snapshots_map, range_name):
+            snapshot = snapshots_map.get(range_name)
             return (
                 snapshot is None
                 or snapshot.generation < generation
@@ -1337,13 +1396,8 @@ def run_sync(
                 or snapshot.schema_version != SNAPSHOT_SCHEMA_VERSION
             )
 
-        for range_name in _ordered_ranges(user, heavy_due, only_ranges):
-            if not only_ranges and not needs_rebuild(range_name):
-                continue
-            _yield_if_interactive(yield_to_interactive, user.id)
-            _check_deadline(deadline)
-            if not only_ranges:
-                _check_range_fits(user_id, range_name, deadline, bool(published))
+        def build_and_publish(range_name):
+            nonlocal credit_hints
             range_started = time.monotonic()
             range_timings: dict[str, float] = {}
             data = _aggregate_range(
@@ -1379,6 +1433,88 @@ def run_sync(
                 range_timings.get("days_decoded", 0),
                 _phase_summary(range_timings),
             )
+            if (
+                effective_priority
+                and range_name == effective_priority
+                and _get_urgent_target(user_id) == effective_priority
+            ):
+                cache.delete(_urgent_target_key(user_id))
+
+        priority_days = work_days
+        older_days = []
+        if effective_priority and not only_ranges:
+            from app.statistics_refresh import _get_predefined_range_dates
+
+            priority_start, _ = _get_predefined_range_dates(effective_priority)
+            priority_start_day = (
+                _normalize_day_value(priority_start) if priority_start is not None else None
+            )
+            if priority_start_day is not None:
+                priority_days = [day for day in work_days if day >= priority_start_day]
+                older_days = [day for day in work_days if day < priority_start_day]
+
+        try:
+            credit_hints += _build_days(
+                user,
+                priority_days,
+                deadline,
+                dirty_tokens,
+                yield_to_interactive=yield_to_interactive,
+                check_bulk_import=check_bulk_import,
+                lease_token=lease_token,
+            )
+            if older_days:
+                snapshots = load_snapshots()
+                if snapshot_needs_rebuild(snapshots, effective_priority):
+                    build_and_publish(effective_priority)
+                credit_hints += _build_days(
+                    user,
+                    older_days,
+                    deadline,
+                    dirty_tokens,
+                    yield_to_interactive=yield_to_interactive,
+                    check_bulk_import=check_bulk_import,
+                    lease_token=lease_token,
+                )
+        finally:
+            days_seconds = time.monotonic() - days_started
+        if full:
+            with transaction.atomic():
+                _check_lease(user_id, lease_token)
+                cache.set(
+                    _day_epoch_key(user_id),
+                    state.full_sweep_requested_at.isoformat()
+                    if state.full_sweep_requested_at is not None
+                    else now.isoformat(),
+                    timeout=None,
+                )
+
+        snapshots = load_snapshots()
+        # A schema bump must reach the heavy ranges too, even when the
+        # generation and day markers say they were synced already.
+        heavy_due = (
+            _heavy_due(state, now, full=full, today=today)
+            or effective_priority in HEAVY_RANGES
+            or any(
+                snapshot.schema_version != SNAPSHOT_SCHEMA_VERSION
+                for snapshot in snapshots.values()
+            )
+        )
+
+        for range_name in _ordered_ranges(
+            user, heavy_due, only_ranges, priority_range=effective_priority
+        ):
+            if range_name in published:
+                continue
+            if not only_ranges and not snapshot_needs_rebuild(snapshots, range_name):
+                continue
+            _yield_if_interactive(
+                yield_to_interactive, user.id, check_bulk_import=check_bulk_import
+            )
+            _check_deadline(deadline)
+            if not only_ranges:
+                _check_range_fits(user_id, range_name, deadline, bool(published))
+            build_and_publish(range_name)
 
         # Cleared only once the pass completes: a continuation must still see
         # the full sweep, or the heavy ranges it made due would be skipped.
@@ -1471,12 +1607,41 @@ def run_sync(
             slowest[0],
             slowest[1] * 1000,
         )
+    midrun_urgent = has_urgent_request(user_id)
+    midrun_urgent_target = _get_urgent_target(user_id)
+    if (
+        status == "done"
+        and urgent
+        and effective_priority is None
+        and midrun_urgent_target is None
+    ):
+        cache.delete(_urgent_target_key(user_id))
+        midrun_urgent = False
+
+    if status == "continued" and urgent and (
+        (effective_priority and effective_priority not in published)
+        or (not effective_priority and not published)
+    ):
+        still_urgent = True
+        next_priority_range = effective_priority
+    elif midrun_urgent:
+        still_urgent = True
+        next_priority_range = midrun_urgent_target
+    else:
+        still_urgent = False
+        next_priority_range = None
+
     if (
         not only_ranges
-        and not (yield_to_interactive and interactive_request_active())
+        and (still_urgent or not (yield_to_interactive and interactive_request_active()))
         and (status == "continued" or _has_hot_work(user_id))
     ):
-        ensure_sync(user_id, scheduled=True)
+        ensure_sync(
+            user_id,
+            urgent=still_urgent,
+            scheduled=True,
+            priority_range=next_priority_range,
+        )
     return {"status": status, "published": published}
 
 
@@ -1489,11 +1654,25 @@ def _has_hot_work(user_id: int) -> bool:
     ).exists()
 
 
-def sync_task_body(user_id: int) -> dict:
+def sync_task_body(
+    user_id: int,
+    *,
+    urgent: bool = False,
+    priority_range: str | None = None,
+) -> dict:
     """Body of the Celery sync task: bounded by the task budget."""
     cache.delete(_gate_key(user_id))
     cache.delete(_pending_key(user_id))
-    return run_sync(user_id, budget_seconds=_task_budget_seconds())
+    effective_urgent = bool(urgent or has_urgent_request(user_id))
+    effective_range = priority_range or _get_urgent_target(user_id)
+    if effective_urgent:
+        cache.delete(_urgent_pending_key(user_id))
+    return run_sync(
+        user_id,
+        budget_seconds=_task_budget_seconds(),
+        urgent=effective_urgent,
+        priority_range=effective_range,
+    )
 
 
 def refresh_range_inline(user_id: int, range_name: str):

@@ -81,18 +81,29 @@ request a full sweep (imports, provider migrations, preference changes).
 
 ## The sync
 
-`statistics_sync_task(user_id)` runs `run_sync` on the background `celery`
-queue at `CELERY_TASK_PRIORITY_STATISTICS_SYNC = 1`: ahead of follow-up imports
-and backfills (3+) on that worker. Ordinary syncs are bulk derived work, so
-they never share the interactive worker's only slot with webhook scrobbles or a
-manual refresh. Urgent requests (a manual Refresh, a range that has never been
-built) override the queue to `interactive`, because the user is waiting. On the
-minimal tier one worker consumes every queue, so priority ordering still
-separates them; on the other tiers the processes do.
+`statistics_sync_task(user_id, urgent=False, priority_range=None)` runs `run_sync`
+on the background `celery` queue at `CELERY_TASK_PRIORITY_STATISTICS_SYNC`:
+ahead of follow-up imports and backfills (3+) on standard deployments, and behind
+manual imports (5) when `FLOPPY_MINIMAL_SERVICES=True`. Ordinary syncs are bulk
+derived work, so they never share the interactive worker's only slot with
+webhook scrobbles or a manual refresh. Urgent requests (a manual Refresh, a
+range that has never been built) override the queue to `interactive`, because
+the user is waiting. On the minimal tier one worker consumes every queue, so
+priority ordering still separates them; on the other tiers the processes do.
 
-When an interactive browser request is active, the background task yields before
-claiming its database lease or between day slices and ranges. The reconciler
-finds deferred work after browsing quiets down. Snapshot publication uses one
+When an interactive browser request is active, a background sync yields before
+claiming its database lease or between day slices and ranges. Viewer-requested
+urgent syncs (`urgent=True`) do not yield to `interactive_request_active()` so
+active browsing (including the Statistics page and its talent fragment) cannot
+starve a first build or manual refresh; they still defer to active bulk imports
+for SQLite safety. Duplicate urgent enqueues from status polling are prevented
+by `stats:sync:urgent_pending:{uid}` and checking whether a lease is already
+held, while `stats:sync:urgent_target:{uid}` preserves urgency and the requested
+`priority_range` across `cache_status` polls and continuations. When
+`priority_range` is a finite range (such as `Last 12 Months`), days inside that
+window are built and the range snapshot is published first before older dirty
+days and remaining ranges finish in the background. The reconciler finds
+deferred work after browsing quiets down. Snapshot publication uses one
 database upsert per range to avoid a read-then-write lock upgrade.
 
 1. Claim the database lease (a sync already running → return).

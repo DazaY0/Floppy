@@ -10,6 +10,7 @@ from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.db import OperationalError
@@ -1219,3 +1220,200 @@ class CreditsStatisticsCoalescingTests(StatisticsSyncTestCase):
 
         self.assertEqual(self.state().generation, marked)
         enqueue.assert_called_once()
+
+
+class UrgentSyncTests(StatisticsSyncTestCase):
+    """Urgent viewer requests must not self-defer, flood, or starve the active range."""
+
+    @NON_EAGER
+    @patch("app.statistics_sync.interactive_request_active", return_value=True)
+    def test_urgent_sync_task_runs_despite_active_browser_request(self, _active):
+        self.mark([self.day(3)])
+        result = statistics_sync.sync_task_body(
+            self.user.id,
+            urgent=True,
+            priority_range="Last 12 Months",
+        )
+        self.assertEqual(result["status"], "done")
+        self.assertIn("Last 12 Months", result["published"])
+        self.assertFalse(statistics_sync.has_urgent_request(self.user.id))
+
+    @NON_EAGER
+    @patch(SYNC_TASK)
+    @patch("app.statistics_sync.interactive_request_active", return_value=True)
+    def test_urgent_finite_range_publishes_before_older_days_and_hot_ranges(
+        self, _active, _enqueue
+    ):
+        self.mark([self.day(3), self.day(400)])
+        published_order = []
+        real_publish = statistics_sync.publish_snapshot
+
+        def record_publish(user_id, range_name, *args, **kwargs):
+            published_order.append(range_name)
+            return real_publish(user_id, range_name, *args, **kwargs)
+
+        with patch("app.statistics_sync.publish_snapshot", side_effect=record_publish):
+            result = statistics_sync.run_sync(
+                self.user.id,
+                budget_seconds=60,
+                urgent=True,
+                priority_range="Last 12 Months",
+            )
+
+        self.assertEqual(result["status"], "done")
+        self.assertEqual(published_order[0], "Last 12 Months")
+        self.assertFalse(StatisticsDirtyDay.objects.filter(user=self.user).exists())
+
+    @NON_EAGER
+    @patch(SYNC_TASK)
+    @patch("app.statistics_sync.interactive_request_active", return_value=True)
+    def test_urgent_finite_range_leaves_older_days_durable_on_budget_continuation(
+        self, _active, enqueue
+    ):
+        self.mark([self.day(3), self.day(400), self.day(405)])
+        clock = 0.0
+        real_build = statistics_day_builder.build_stats_for_day
+
+        def slow_older_day(user_id, day, *args, **kwargs):
+            nonlocal clock
+            data = real_build(user_id, day, *args, **kwargs)
+            if day in (self.day(400), self.day(405)):
+                clock += 2.0
+            return data
+
+        with (
+            patch("app.statistics_sync.time.monotonic", side_effect=lambda: clock),
+            patch(
+                "app.statistics_day_builder.build_stats_for_day",
+                side_effect=slow_older_day,
+            ),
+        ):
+            result = statistics_sync.run_sync(
+                self.user.id,
+                budget_seconds=1,
+                urgent=True,
+                priority_range="Last 12 Months",
+            )
+
+        self.assertEqual(result["status"], "continued")
+        self.assertIn("Last 12 Months", result["published"])
+        self.assertTrue(
+            StatisticsDirtyDay.objects.filter(
+                user=self.user, day=self.day(405)
+            ).exists()
+        )
+        # Priority range is already published, so continuation drops urgency and
+        # yields while browsing is still active; reconciler finishes on celery.
+        enqueue.assert_not_called()
+        with patch("app.statistics_sync.interactive_request_active", return_value=False):
+            self.assertEqual(statistics_sync.reconcile(), 1)
+        enqueue.assert_called_once()
+        self.assertEqual(enqueue.call_args.kwargs["queue"], "celery")
+        self.assertEqual(
+            enqueue.call_args.kwargs["priority"],
+            settings.CELERY_TASK_PRIORITY_STATISTICS_SYNC,
+        )
+
+    @NON_EAGER
+    @patch(SYNC_TASK)
+    @patch("app.statistics_sync.interactive_request_active", return_value=True)
+    def test_urgent_continuation_preserves_urgency_until_target_published(
+        self, _active, enqueue
+    ):
+        self.mark([self.day(3), self.day(40)])
+        clock = 0.0
+        real_build = statistics_day_builder.build_stats_for_day
+
+        def slow_day(*args, **kwargs):
+            nonlocal clock
+            data = real_build(*args, **kwargs)
+            clock += 2.0
+            return data
+
+        with (
+            patch("app.statistics_sync.time.monotonic", side_effect=lambda: clock),
+            patch(
+                "app.statistics_day_builder.build_stats_for_day",
+                side_effect=slow_day,
+            ),
+        ):
+            result = statistics_sync.run_sync(
+                self.user.id,
+                budget_seconds=1,
+                urgent=True,
+                priority_range="Last 12 Months",
+            )
+
+        self.assertEqual(result["status"], "continued")
+        self.assertNotIn("Last 12 Months", result["published"])
+        enqueue.assert_called_once()
+        self.assertEqual(enqueue.call_args.kwargs["queue"], "interactive")
+        self.assertEqual(
+            enqueue.call_args.kwargs["priority"],
+            settings.CELERY_TASK_PRIORITY_INTERACTIVE,
+        )
+        self.assertEqual(
+            enqueue.call_args.kwargs["kwargs"],
+            {"urgent": True, "priority_range": "Last 12 Months"},
+        )
+
+    @NON_EAGER
+    @patch(SYNC_TASK)
+    def test_repeated_urgent_polls_do_not_flood_interactive_queue(self, enqueue):
+        self.client.force_login(self.user)
+        for _ in range(3):
+            self.client.get(
+                reverse("cache_status"),
+                {"cache_type": "statistics", "range_name": "Last 12 Months"},
+            )
+        enqueue.assert_called_once()
+        self.assertEqual(enqueue.call_args.kwargs["queue"], "interactive")
+
+        # While a lease is active, even a cleared pending key must not enqueue.
+        cache.delete(statistics_sync._urgent_pending_key(self.user.id))
+        StatisticsSyncState.objects.filter(user_id=self.user.id).update(
+            lease_expires_at=timezone.now() + timedelta(minutes=5)
+        )
+        self.assertFalse(
+            statistics_sync.ensure_sync(
+                self.user.id, urgent=True, priority_range="Last 12 Months"
+            )
+        )
+        enqueue.assert_called_once()
+
+    @NON_EAGER
+    @patch(SYNC_TASK)
+    def test_manual_refresh_keeps_urgency_through_cache_status_polling(self, enqueue):
+        self.full_sync()
+        self.client.force_login(self.user)
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(
+                reverse("refresh_statistics"), {"range_name": "Last 12 Months"}
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(statistics_sync.has_urgent_request(self.user.id))
+        urgent_calls = [
+            call
+            for call in enqueue.call_args_list
+            if call.kwargs.get("queue") == "interactive"
+        ]
+        self.assertEqual(len(urgent_calls), 1)
+        self.assertEqual(
+            urgent_calls[0].kwargs["kwargs"],
+            {"urgent": True, "priority_range": "Last 12 Months"},
+        )
+
+        # Simulate the first message being lost/cleared before start; polling
+        # must re-enqueue urgently rather than downgrading to background.
+        before_poll = enqueue.call_count
+        cache.delete(statistics_sync._urgent_pending_key(self.user.id))
+        self.client.get(
+            reverse("cache_status"),
+            {"cache_type": "statistics", "range_name": "Last 12 Months"},
+        )
+        self.assertEqual(enqueue.call_count, before_poll + 1)
+        self.assertEqual(enqueue.call_args.kwargs["queue"], "interactive")
+        self.assertEqual(
+            enqueue.call_args.kwargs["kwargs"],
+            {"urgent": True, "priority_range": "Last 12 Months"},
+        )

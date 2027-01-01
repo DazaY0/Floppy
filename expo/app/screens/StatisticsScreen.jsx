@@ -66,6 +66,7 @@ export default function StatisticsScreen({ navigate, onBack }) {
   const [rangeNames, setRangeNames] = useState([]);
   const [selectedTypes, setSelectedTypes] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [pendingRefresh, setPendingRefresh] = useState(false);
   const [modelState, setModelState] = useState(server ? 'loading' : 'empty');
   const [reloadKey, setReloadKey] = useState(0);
   const [talentKey, setTalentKey] = useState(0);
@@ -226,15 +227,74 @@ export default function StatisticsScreen({ navigate, onBack }) {
     setReloadKey(value => value + 1);
   }
 
+  // Poll while a first-time build or manual refresh is in progress so Expo
+  // converges automatically like the web CacheUpdater (max 180s).
+  useEffect(() => {
+    const isBuilding = Boolean(payload?.building);
+    if (!server || (!isBuilding && !pendingRefresh)) return undefined;
+    let cancelled = false;
+    let attempts = 0;
+    let timer = null;
+    const maxAttempts = 60;
+    const pollIntervalMs = 3000;
+
+    const poll = () => {
+      if (cancelled) return;
+      attempts += 1;
+      transport.loadModel({ ...rangeRequest, compare }).then(data => {
+        if (cancelled) return;
+        const next = data || null;
+        if (next) setPayload(next);
+        const stillBuilding = Boolean(next?.building);
+        if (!stillBuilding && pendingRefresh && attempts < maxAttempts) {
+          // A manual refresh on an existing snapshot finishes once the server
+          // returns updated stats or the bounded window completes; stop as soon
+          // as building clears after we waited at least one poll cycle.
+          setPendingRefresh(false);
+          setRefreshing(false);
+          return;
+        }
+        if (!stillBuilding && !pendingRefresh) {
+          setRefreshing(false);
+          return;
+        }
+        if (attempts >= maxAttempts) {
+          setPendingRefresh(false);
+          setRefreshing(false);
+          return;
+        }
+        timer = setTimeout(poll, pollIntervalMs);
+      }).catch(() => {
+        if (cancelled) return;
+        if (attempts >= maxAttempts) {
+          setPendingRefresh(false);
+          setRefreshing(false);
+          return;
+        }
+        timer = setTimeout(poll, pollIntervalMs);
+      });
+    };
+
+    timer = setTimeout(poll, pollIntervalMs);
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [transport, server, pendingRefresh, payload?.building, rangeKey, compare]);
+
   function refresh() {
     setRefreshing(true);
     setBannerHidden(false);
-    if (remote?.rangeName) {
-      transport.requestRefresh({ rangeName: remote.rangeName }).catch(failure => {
-        console.warn('Statistics refresh could not be queued', failure);
-      });
+    if (!remote?.rangeName) {
+      setReloadKey(value => value + 1);
+      return;
     }
-    setReloadKey(value => value + 1);
+    transport.requestRefresh({ rangeName: remote.rangeName }).then(() => {
+      setPendingRefresh(true);
+    }).catch(failure => {
+      console.warn('Statistics refresh could not be queued', failure);
+      setRefreshing(false);
+    });
   }
 
   function savePreferences(values) {

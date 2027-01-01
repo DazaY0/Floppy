@@ -18,7 +18,11 @@ def resolve_playback_image(user_id: int, slot: str | None = None):
 
 
 @shared_task(name="app.tasks.statistics_sync_task")
-def statistics_sync_task(user_id: int):
+def statistics_sync_task(
+    user_id: int,
+    urgent: bool = False,
+    priority_range: str | None = None,
+):
     """Rebuild a user's dirty Statistics days and stale ranges, within a budget.
 
     Runs out of time by queueing its own follow-up; if that message is ever
@@ -26,7 +30,9 @@ def statistics_sync_task(user_id: int):
     """
     from app import statistics_sync
 
-    statistics_sync.sync_task_body(user_id)
+    return statistics_sync.sync_task_body(
+        user_id, urgent=urgent, priority_range=priority_range
+    )
 
 
 @shared_task(name="Refresh statistics talent fragment", ignore_result=True)
@@ -113,7 +119,7 @@ def refresh_statistics_cache_task(user_id: int, range_name: str = "", force=Fals
     """Retired: queue a Statistics sync."""
     from app import statistics_sync
 
-    statistics_sync.sync_task_body(user_id)
+    return statistics_sync.sync_task_body(user_id)
 
 
 @shared_task(name="app.tasks.continue_statistics_refresh_task")
@@ -121,4 +127,4 @@ def continue_statistics_refresh_task(user_id: int, range_name="", run_id=""):
     """Retired: queue a Statistics sync."""
     from app import statistics_sync
 
-    statistics_sync.sync_task_body(user_id)
+    return statistics_sync.sync_task_body(user_id)

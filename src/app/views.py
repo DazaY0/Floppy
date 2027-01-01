@@ -1822,7 +1822,12 @@ def cache_status(request):
         entry = statistics_sync.load_snapshot_meta(request.user.id, range_name)
         is_stale = statistics_sync.entry_is_stale(entry, user_id=request.user.id)
         if is_stale:
-            statistics_sync.ensure_sync(request.user.id, urgent=entry is None)
+            urgent = entry is None or statistics_sync.has_urgent_request(request.user.id)
+            statistics_sync.ensure_sync(
+                request.user.id,
+                urgent=urgent,
+                priority_range=range_name if urgent else None,
+            )
         sync_running = statistics_sync.sync_is_running(request.user.id)
         built_at = entry.get("built_at") if entry else None
         recently_built = bool(

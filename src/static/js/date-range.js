@@ -882,7 +882,21 @@ function dateRangePicker(options = {}) {
           // data.exists before reloading, preventing blank-page races.
           window.dispatchEvent(new CustomEvent('stats-cache-rebuild-started'));
 
-          // Poll only to know when to stop the button spinner.
+          if (window.CacheUpdater) {
+            let finished = false;
+            const finishRefresh = () => {
+              if (finished) return;
+              finished = true;
+              clearTimeout(fallbackTimer);
+              window.removeEventListener('stats-cache-refresh-finished', finishRefresh);
+              this.refreshing = false;
+            };
+            const fallbackTimer = setTimeout(finishRefresh, 180000);
+            window.addEventListener('stats-cache-refresh-finished', finishRefresh);
+            return;
+          }
+
+          // Fallback poller when CacheUpdater is unavailable.
           const maxAttempts = 180;
           let attempts = 0;
 

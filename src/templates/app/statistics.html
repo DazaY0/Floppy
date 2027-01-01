@@ -408,19 +408,7 @@
     rebuildListener: null,
     selectedRangeName: '{{ selected_range_name|default:""|escapejs }}',
     init() {
-      if (this.selectedRangeName && window.CacheUpdater) {
-        this.cacheUpdater = CacheUpdater.init('statistics', {
-          rangeName: this.selectedRangeName,
-          onRefreshComplete: () => {
-            this.cacheRefreshing = false;
-          },
-          onUpdate: () => {
-            setTimeout(() => {
-              window.location.reload();
-            }, 300);
-          }
-        });
-      }
+      this.ensureCacheUpdater();
 
       this.rebuildListener = () => {
         this.cacheRefreshing = true;
@@ -432,11 +420,35 @@
         this.startWaiting();
       }
     },
+    ensureCacheUpdater() {
+      if (this.cacheUpdater) {
+        return this.cacheUpdater;
+      }
+      if (this.selectedRangeName && window.CacheUpdater) {
+        this.cacheUpdater = CacheUpdater.init('statistics', {
+          rangeName: this.selectedRangeName,
+          onRefreshComplete: () => {
+            this.cacheRefreshing = false;
+            window.dispatchEvent(new CustomEvent('stats-cache-refresh-finished'));
+          },
+          onStop: () => {
+            window.dispatchEvent(new CustomEvent('stats-cache-refresh-finished'));
+          },
+          onUpdate: () => {
+            setTimeout(() => {
+              window.location.reload();
+            }, 300);
+          }
+        });
+      }
+      return this.cacheUpdater;
+    },
     startWaiting() {
-      if (this.cacheUpdater && !this.cacheUpdater.isPolling) {
-        this.cacheUpdater.wasRefreshing = true;
-        this.cacheUpdater.lastBuiltAt = null;
-        this.cacheUpdater.start();
+      const updater = this.ensureCacheUpdater();
+      if (updater && !updater.isPolling) {
+        updater.wasRefreshing = true;
+        updater.lastBuiltAt = null;
+        updater.start();
       }
     },
     destroy() {
@@ -1423,6 +1435,5 @@
     </script>
   {% endif %}
   <script src="{% static 'js/statistics-charts.js' %}{% get_static_file_mtime 'js/statistics-charts.js' %}"></script>
-  <script src="{% static 'js/cache-updater.js' %}"></script>
   {% include "app/components/_scrollable_row_js.html" %}
 {% endblock js %}
