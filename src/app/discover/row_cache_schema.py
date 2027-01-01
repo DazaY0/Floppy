@@ -23,10 +23,11 @@ if TYPE_CHECKING:
 
 ROW_CACHE_ACTIVITY_VERSION_META_KEY = "activity_version"
 
-MOVIE_PERSONALIZED_ROW_SCHEMA_VERSION = 8
-TV_ANIME_TRAKT_ROW_SCHEMA_VERSION = 1
-ANIME_TRAKT_ROW_SCHEMA_VERSION = 2
-TV_ANIME_PERSONALIZED_ROW_SCHEMA_VERSION = 4
+MOVIE_PERSONALIZED_ROW_SCHEMA_VERSION = 9
+TV_ANIME_TRAKT_ROW_SCHEMA_VERSION = 2
+ANIME_TRAKT_ROW_SCHEMA_VERSION = 3
+TV_ANIME_PERSONALIZED_ROW_SCHEMA_VERSION = 5
+DEFAULT_DISCOVER_ROW_SCHEMA_VERSION = 2
 
 MOVIE_PERSONALIZED_ROW_KEYS = {
     "top_picks_for_you",
@@ -87,7 +88,7 @@ def _required_row_cache_schema_version(media_type: str, row_key: str) -> int | N
             return MOVIE_COMING_SOON_ROW_SCHEMA_VERSION
         if row_key in MOVIE_PERSONALIZED_ROW_KEYS:
             return MOVIE_PERSONALIZED_ROW_SCHEMA_VERSION
-        return None
+        return DEFAULT_DISCOVER_ROW_SCHEMA_VERSION
     if media_type in {MediaTypes.TV.value, MediaTypes.ANIME.value}:
         if row_key in {
             "trending_right_now",
@@ -101,7 +102,7 @@ def _required_row_cache_schema_version(media_type: str, row_key: str) -> int | N
             )
         if row_key in TV_ANIME_PERSONALIZED_ROW_KEYS:
             return TV_ANIME_PERSONALIZED_ROW_SCHEMA_VERSION
-    return None
+    return DEFAULT_DISCOVER_ROW_SCHEMA_VERSION
 
 
 def _is_row_cache_compatible(

@@ -33,11 +33,46 @@ django.setup()
 from django.conf import settings
 
 from app import image_cache
+from app.discover.row_cache_schema import (
+    DEFAULT_DISCOVER_ROW_SCHEMA_VERSION,
+    _is_row_cache_compatible,
+)
+from app.discover.schemas import CandidateItem, RowDefinition, RowResult
+from app.discover.service import _apply_top_picks_source_quotas
 from app.templatetags import app_tags
 from integrations import plex_cover
 from integrations.imports import trakt
 
 image_cache.is_enabled = lambda: True
+
+discover_candidates = [
+    CandidateItem(
+        media_type="game",
+        source="igdb",
+        media_id="119171",
+        title="Baldurs Gate 3",
+        image=image_cache.rewrite_image_url(
+            "https://images.igdb.com/igdb/image/upload/t_cover_big/test.jpg",
+        ),
+        score_breakdown={"pool_source": "taste_discovery"},
+    ),
+]
+_apply_top_picks_source_quotas(discover_candidates)
+discover_row = RowResult(
+    key="top_picks_for_you",
+    title="Top Picks For You",
+    mission="Personal Taste Match",
+    why="New-to-you titles tailored to your taste.",
+    source="local",
+    items=discover_candidates,
+)
+discover_payload = discover_row.to_dict()
+discover_payload["meta"] = {"schema_version": DEFAULT_DISCOVER_ROW_SCHEMA_VERSION}
+discover_row_compatible = _is_row_cache_compatible(
+    "game",
+    RowDefinition("top_picks_for_you", "Title", "Mission", "Why", "local"),
+    discover_payload,
+)
 
 print(json.dumps({
     "urlconf": settings.ROOT_URLCONF,
@@ -60,6 +95,8 @@ print(json.dumps({
     "image_cache_url": image_cache.rewrite_image_url(
         "https://image.tmdb.org/t/p/w500/test.jpg",
     ),
+    "discover_row_compatible": discover_row_compatible,
+    "discover_item_image_cached": discover_payload["items"][0]["image"].startswith("/image-cache/"),
 }))
 """
         environment = os.environ.copy()
@@ -99,3 +136,5 @@ print(json.dumps({
         )
         self.assertEqual(built["podcast_url"], "/podcast/show/7/")
         self.assertTrue(built["image_cache_url"].startswith("/image-cache/"))
+        self.assertTrue(built["discover_row_compatible"])
+        self.assertTrue(built["discover_item_image_cached"])

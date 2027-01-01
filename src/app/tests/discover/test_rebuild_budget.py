@@ -32,16 +32,19 @@ CANDIDATES_PER_FETCH = 100
 REBUILD_BUDGETS = {
     # The base revision built 538 objects for movie and 596 for all: every
     # "already tracked" lookup turned each library row into a model.
+    # Top Picks now sources provider candidates for every media type (filtering
+    # tracked/hidden keys), adding 2 queries for non-behavior-first tabs and
+    # 6-8 for TV/Anime (anchors + Item hydration).
     MediaTypes.MOVIE.value: (112, 202),
-    MediaTypes.TV.value: (135, 489),
-    MediaTypes.ANIME.value: (115, 77),
-    MediaTypes.MUSIC.value: (76, 60),
-    MediaTypes.PODCAST.value: (82, 64),
-    MediaTypes.BOOK.value: (76, 62),
-    MediaTypes.COMIC.value: (65, 6),
-    MediaTypes.MANGA.value: (82, 70),
-    MediaTypes.GAME.value: (82, 66),
-    MediaTypes.BOARDGAME.value: (65, 6),
+    MediaTypes.TV.value: (143, 520),
+    MediaTypes.ANIME.value: (121, 95),
+    MediaTypes.MUSIC.value: (78, 60),
+    MediaTypes.PODCAST.value: (84, 64),
+    MediaTypes.BOOK.value: (78, 62),
+    MediaTypes.COMIC.value: (67, 6),
+    MediaTypes.MANGA.value: (84, 70),
+    MediaTypes.GAME.value: (84, 66),
+    MediaTypes.BOARDGAME.value: (67, 6),
     ALL_MEDIA_KEY: (198, 380),
 }
 

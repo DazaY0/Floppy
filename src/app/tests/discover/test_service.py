@@ -11,6 +11,7 @@ from django.utils import timezone
 
 from app.discover import cache_repo, tab_cache
 from app.discover.entry_candidates import _entries_to_candidates
+from app.discover.filters import DEFAULT_BLOCKED_STATUSES
 from app.discover.match_signals import (
     _comfort_match_signal,
     _row_match_signal,
@@ -27,8 +28,10 @@ from app.discover.providers.trakt_adapter import TraktDiscoverAdapter
 from app.discover.registry import ALL_MEDIA_KEY
 from app.discover.row_cache_schema import (
     ANIME_TRAKT_ROW_SCHEMA_VERSION,
+    DEFAULT_DISCOVER_ROW_SCHEMA_VERSION,
     ROW_CACHE_ACTIVITY_VERSION_META_KEY,
     ROW_CACHE_SCHEMA_META_KEY,
+    _is_row_cache_compatible,
 )
 from app.discover.schemas import CandidateItem, RowDefinition, RowResult
 from app.discover.service import (
@@ -869,11 +872,7 @@ class DiscoverServiceTests(TestCase):
         }
 
         def tracked_side_effect(user, media_type, statuses=None):
-            if statuses == {
-                Status.COMPLETED.value,
-                Status.DROPPED.value,
-                Status.PLANNING.value,
-            }:
+            if statuses == DEFAULT_BLOCKED_STATUSES:
                 return blocked
             return set()
 
@@ -1019,6 +1018,9 @@ class DiscoverServiceTests(TestCase):
                 "is_stale": False,
                 "show_more": False,
                 "source_state": "cache",
+                "meta": {
+                    ROW_CACHE_SCHEMA_META_KEY: DEFAULT_DISCOVER_ROW_SCHEMA_VERSION,
+                },
             },
             ttl_seconds=3600,
         )
@@ -1240,11 +1242,10 @@ class DiscoverServiceTests(TestCase):
         }
 
         def tracked_side_effect(user, media_type, statuses=None):
-            if media_type == MediaTypes.MOVIE.value and statuses == {
-                Status.COMPLETED.value,
-                Status.DROPPED.value,
-                Status.PLANNING.value,
-            }:
+            if (
+                media_type == MediaTypes.MOVIE.value
+                and statuses == DEFAULT_BLOCKED_STATUSES
+            ):
                 return blocked
             return set()
 
@@ -7009,6 +7010,8 @@ class DiscoverServiceTests(TestCase):
         ]
 
         profile = self._movie_comfort_disney_profile()
+        profile["genre_affinity"] = {"animation": 1.0, "comedy": 0.8}
+        profile["genre_primacy_ratio"] = {"animation": 1.0, "comedy": 0.8}
         candidates = _top_picks_candidates(
             self.user,
             MediaTypes.MOVIE.value,
@@ -7023,8 +7026,8 @@ class DiscoverServiceTests(TestCase):
         provider_visible = [
             c for c in visible if c.score_breakdown.get("pool_source") != "planning"
         ]
-        self.assertLessEqual(len(planning_visible), 6)
-        self.assertGreaterEqual(len(provider_visible), 4)
+        self.assertLessEqual(len(planning_visible), 2)
+        self.assertGreaterEqual(len(provider_visible), 10)
         for candidate in provider_visible:
             self.assertIn(
                 candidate.score_breakdown["pool_source"],
@@ -7063,17 +7066,207 @@ class DiscoverServiceTests(TestCase):
         _apply_top_picks_source_quotas(candidates)
 
         visible = candidates[:12]
+        planning_visible = [
+            c for c in visible if c.score_breakdown.get("pool_source") == "planning"
+        ]
         provider_visible = [
             c for c in visible if c.score_breakdown.get("pool_source") != "planning"
         ]
+        self.assertEqual(len(planning_visible), 2)
         self.assertEqual(len(provider_visible), 1)
-        self.assertEqual(len(visible), 12)
-        self.assertTrue(
-            any(
-                c.score_breakdown.get("source_quota_action") == "relaxed_fill"
-                for c in visible
-            ),
+        self.assertEqual(len(visible), 3)
+        self.assertEqual(len(candidates), 3)
+
+    @patch("app.discover.service.TMDB_ADAPTER.genre_discovery")
+    @patch("app.discover.service.TMDB_ADAPTER.related")
+    @patch("app.discover.service._select_top_picks_anchors")
+    @patch("app.discover.service._planning_candidates")
+    def test_top_picks_tv_uses_tmdb_provider_pool_and_caps_planning(
+        self,
+        mock_planning,
+        mock_anchors,
+        mock_related,
+        mock_genre_discovery,
+    ):
+        mock_planning.return_value = [
+            CandidateItem(
+                media_type=MediaTypes.TV.value,
+                source="tmdb",
+                media_id=f"tv-plan-{index}",
+                title=f"TV Plan {index}",
+                row_key="top_picks_for_you",
+                score_breakdown={"planning_entry": 1.0},
+            )
+            for index in range(8)
+        ]
+        mock_anchors.return_value = [
+            SimpleNamespace(item=SimpleNamespace(media_id="tv-anchor", source="tmdb", title="Anchor Show")),
+        ]
+        mock_related.return_value = [
+            CandidateItem(
+                media_type=MediaTypes.TV.value,
+                source="tmdb",
+                media_id=f"tv-rel-{index}",
+                title=f"TV Related {index}",
+                genres=["Drama"],
+                popularity=50.0,
+                rating=8.0,
+                rating_count=100,
+                release_date="2020-01-01",
+            )
+            for index in range(6)
+        ]
+        mock_genre_discovery.return_value = [
+            CandidateItem(
+                media_type=MediaTypes.TV.value,
+                source="tmdb",
+                media_id=f"tv-disc-{index}",
+                title=f"TV Discovery {index}",
+                genres=["Drama"],
+                popularity=45.0,
+                rating=7.8,
+                rating_count=80,
+                release_date="2021-01-01",
+            )
+            for index in range(6)
+        ]
+
+        candidates = _top_picks_candidates(
+            self.user,
+            MediaTypes.TV.value,
+            "top_picks_for_you",
+            {"genre_affinity": {"drama": 1.0}, "genre_primacy_ratio": {"drama": 1.0}},
         )
+
+        visible = candidates[:12]
+        planning_visible = [
+            c for c in visible if c.score_breakdown.get("pool_source") == "planning"
+        ]
+        provider_visible = [
+            c for c in visible if c.score_breakdown.get("pool_source") != "planning"
+        ]
+        self.assertLessEqual(len(planning_visible), 2)
+        self.assertGreaterEqual(len(provider_visible), 10)
+        mock_related.assert_called_once()
+        mock_genre_discovery.assert_called_once()
+
+    @patch("app.discover.service._mal_anime_ranking_candidates")
+    @patch("app.discover.service.TMDB_ADAPTER.related")
+    @patch("app.discover.service._select_top_picks_anchors")
+    @patch("app.discover.service._planning_candidates")
+    def test_top_picks_anime_uses_mal_pool_and_skips_non_tmdb_anchors(
+        self,
+        mock_planning,
+        mock_anchors,
+        mock_related,
+        mock_mal_ranking,
+    ):
+        mock_planning.return_value = [
+            CandidateItem(
+                media_type=MediaTypes.ANIME.value,
+                source="mal",
+                media_id=f"anime-plan-{index}",
+                title=f"Anime Plan {index}",
+                row_key="top_picks_for_you",
+            )
+            for index in range(6)
+        ]
+        mock_anchors.return_value = [
+            SimpleNamespace(item=SimpleNamespace(media_id="1234", source="mal", title="MAL Anchor")),
+        ]
+        mock_mal_ranking.side_effect = lambda ranking_type, **_kwargs: [
+            CandidateItem(
+                media_type=MediaTypes.ANIME.value,
+                source="mal",
+                media_id=f"anime-{ranking_type}-{index}",
+                title=f"Anime {ranking_type} {index}",
+                release_date="2020-01-01",
+            )
+            for index in range(6)
+        ]
+
+        candidates = _top_picks_candidates(
+            self.user,
+            MediaTypes.ANIME.value,
+            "top_picks_for_you",
+            {},
+        )
+
+        mock_related.assert_not_called()
+        planning_all = [
+            c for c in candidates if c.score_breakdown.get("pool_source") == "planning"
+        ]
+        provider_visible = [
+            c for c in candidates[:12] if c.score_breakdown.get("pool_source") != "planning"
+        ]
+        self.assertLessEqual(len(planning_all), 2)
+        self.assertGreaterEqual(len(provider_visible), 10)
+
+    @patch("app.discover.service._provider_row_candidates")
+    @patch("app.discover.service._planning_candidates")
+    def test_top_picks_game_uses_cached_provider_pool_and_caps_planning(
+        self,
+        mock_planning,
+        mock_provider_row,
+    ):
+        mock_planning.return_value = [
+            CandidateItem(
+                media_type=MediaTypes.GAME.value,
+                source="igdb",
+                media_id=f"game-plan-{index}",
+                title=f"Game Plan {index}",
+                row_key="top_picks_for_you",
+            )
+            for index in range(6)
+        ]
+        mock_provider_row.side_effect = lambda _media_type, row_key: [
+            CandidateItem(
+                media_type=MediaTypes.GAME.value,
+                source="igdb",
+                media_id=f"game-{row_key}-{index}",
+                title=f"Game {row_key} {index}",
+                release_date="2020-01-01",
+            )
+            for index in range(6)
+        ]
+
+        candidates = _top_picks_candidates(
+            self.user,
+            MediaTypes.GAME.value,
+            "top_picks_for_you",
+            {},
+        )
+
+        planning_all = [
+            c for c in candidates if c.score_breakdown.get("pool_source") == "planning"
+        ]
+        provider_visible = [
+            c for c in candidates[:12] if c.score_breakdown.get("pool_source") != "planning"
+        ]
+        self.assertLessEqual(len(planning_all), 2)
+        self.assertGreaterEqual(len(provider_visible), 10)
+
+    def test_row_cache_schema_rejects_unversioned_movie_trending_and_game_rows(self):
+        for media_type, row_key, source in (
+            (MediaTypes.MOVIE.value, "trending_right_now", "trakt"),
+            (MediaTypes.GAME.value, "top_picks_for_you", "local"),
+        ):
+            row_def = RowDefinition(row_key, "Title", "Mission", "Why", source)
+            self.assertFalse(_is_row_cache_compatible(media_type, row_def, {}))
+            self.assertFalse(
+                _is_row_cache_compatible(
+                    media_type,
+                    row_def,
+                    {"meta": {ROW_CACHE_SCHEMA_META_KEY: DEFAULT_DISCOVER_ROW_SCHEMA_VERSION - 1}},
+                ),
+            )
+            self.assertTrue(
+                _is_row_cache_compatible(
+                    media_type,
+                    row_def,
+                    {"meta": {ROW_CACHE_SCHEMA_META_KEY: DEFAULT_DISCOVER_ROW_SCHEMA_VERSION}},
+                ),
+            )
 
     @patch("app.discover.service.TMDB_ADAPTER.genre_discovery")
     @patch("app.discover.service.TMDB_ADAPTER.related")

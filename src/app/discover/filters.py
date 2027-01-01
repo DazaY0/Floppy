@@ -21,6 +21,8 @@ DEFAULT_BLOCKED_STATUSES = {
     Status.COMPLETED.value,
     Status.DROPPED.value,
     Status.IN_PROGRESS.value,
+    Status.PAUSED.value,
+    Status.PLANNING.value,
 }
 
 MEDIA_TYPE_TO_MODEL = {

@@ -9,6 +9,7 @@ from django.db.models import Count, Q
 from app.discover import cache_repo
 from app.discover.adapters import TMDB_ADAPTER, TRAKT_ADAPTER
 from app.discover.filters import (
+    DEFAULT_BLOCKED_STATUSES,
     exclude_tracked_items,
     get_feedback_keys_by_media_type,
     get_tracked_keys_by_media_type,
@@ -16,9 +17,10 @@ from app.discover.filters import (
 from app.discover.scoring import score_candidates
 from app.discover.service_helpers import (
     MAX_ITEMS_PER_ROW,
+    _activity_ordering,
     _model_for_media_type,
 )
-from app.models import MediaTypes, Status
+from app.models import MediaTypes, Sources, Status
 
 if TYPE_CHECKING:
     from app.discover.schemas import CandidateItem
@@ -30,8 +32,8 @@ TRAKT_POPULAR_MAX_PULL_TARGET = 2000
 ADAPTIVE_PULL_TARGET_META_KEY = "adaptive_pull_target"
 ROW_CACHE_SCHEMA_META_KEY = "schema_version"
 
-MOVIE_CANON_ROW_SCHEMA_VERSION = 2
-MOVIE_COMING_SOON_ROW_SCHEMA_VERSION = 1
+MOVIE_CANON_ROW_SCHEMA_VERSION = 3
+MOVIE_COMING_SOON_ROW_SCHEMA_VERSION = 2
 HIGH_RATING_THRESHOLD = 7.0
 
 
@@ -67,11 +69,7 @@ def _trakt_ranked_candidates(
     row_schema_version: int | None,
     seen_identities: set[tuple[str, str, str]] | None = None,
 ) -> tuple[list[CandidateItem], dict[str, int]]:
-    blocked_statuses = {
-        Status.COMPLETED.value,
-        Status.DROPPED.value,
-        Status.PLANNING.value,
-    }
+    blocked_statuses = DEFAULT_BLOCKED_STATUSES
     tracked_keys = get_tracked_keys_by_media_type(
         user,
         media_type,
@@ -289,7 +287,7 @@ def _select_top_picks_anchors(user, media_type: str, *, max_anchors: int = 5):
     top_scored = list(
         model.objects.filter(user=user, score__gte=8)
         .select_related("item")
-        .order_by("-score", "-end_date", "-created_at")[: max_anchors * 2],
+        .order_by("-score", *_activity_ordering(model))[: max_anchors * 2],
     )
 
     rewatched_item_ids = [
@@ -320,7 +318,7 @@ def _select_top_picks_anchors(user, media_type: str, *, max_anchors: int = 5):
     recent = list(
         model.objects.filter(user=user, status=Status.COMPLETED.value)
         .select_related("item")
-        .order_by("-end_date", "-progressed_at", "-created_at")[: max_anchors * 8],
+        .order_by(*_activity_ordering(model))[: max_anchors * 8],
     )
     rewatched_id_set = set(rewatched_item_ids)
     endorsed_recent = [
@@ -348,6 +346,9 @@ def _related_candidates_for_anchors(
     seen = set()
 
     for anchor in anchors:
+        anchor_source = getattr(anchor.item, "source", None)
+        if anchor_source and anchor_source != Sources.TMDB.value:
+            continue
         related = TMDB_ADAPTER.related(media_type, anchor.item.media_id, limit=120)
         for candidate in related:
             identity = candidate.identity()

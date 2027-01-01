@@ -5,6 +5,7 @@ from django.db.models.signals import post_init
 from django.test import TestCase
 
 from app.discover.filters import (
+    DEFAULT_BLOCKED_STATUSES,
     dedupe_candidates,
     exclude_owned_items,
     exclude_tracked_items,
@@ -75,9 +76,11 @@ class DiscoverFilterTests(TestCase):
             patcher.stop()
 
     def test_get_tracked_keys_by_media_type(self):
+        self.assertIn(Status.PLANNING.value, DEFAULT_BLOCKED_STATUSES)
+        self.assertIn(Status.PAUSED.value, DEFAULT_BLOCKED_STATUSES)
         tracked = get_tracked_keys_by_media_type(self.user, MediaTypes.MOVIE.value)
         self.assertIn((MediaTypes.MOVIE.value, Sources.TMDB.value, "100"), tracked)
-        self.assertNotIn((MediaTypes.MOVIE.value, Sources.TMDB.value, "101"), tracked)
+        self.assertIn((MediaTypes.MOVIE.value, Sources.TMDB.value, "101"), tracked)
 
     def test_get_tracked_keys_by_media_type_accepts_custom_statuses(self):
         tracked = get_tracked_keys_by_media_type(
@@ -112,8 +115,14 @@ class DiscoverFilterTests(TestCase):
         feedback = get_feedback_keys_by_media_type(self.user, MediaTypes.MOVIE.value)
         owned = get_owned_keys_by_media_type(self.user, MediaTypes.MOVIE.value)
 
+        tracked_identity = {
+            (MediaTypes.MOVIE.value, Sources.TMDB.value, "100"),
+            (MediaTypes.MOVIE.value, Sources.TMDB.value, "101"),
+        }
         identity = {(MediaTypes.MOVIE.value, Sources.TMDB.value, "100")}
-        self.assertEqual((tracked, feedback, owned), (identity, identity, identity))
+        self.assertEqual(
+            (tracked, feedback, owned), (tracked_identity, identity, identity)
+        )
         self.assertEqual(built, [])
 
     def test_exclude_tracked_items_filters_candidates(self):
@@ -129,13 +138,19 @@ class DiscoverFilterTests(TestCase):
                 media_type=MediaTypes.MOVIE.value,
                 source=Sources.TMDB.value,
                 media_id="101",
+                title="Planning Movie",
+            ),
+            CandidateItem(
+                media_type=MediaTypes.MOVIE.value,
+                source=Sources.TMDB.value,
+                media_id="102",
                 title="New Movie",
             ),
         ]
 
         filtered = exclude_tracked_items(candidates, tracked)
         self.assertEqual(len(filtered), 1)
-        self.assertEqual(filtered[0].media_id, "101")
+        self.assertEqual(filtered[0].media_id, "102")
 
     def test_get_feedback_keys_by_media_type_returns_hidden_items(self):
         feedback_item = Item.objects.create(

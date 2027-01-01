@@ -37,6 +37,7 @@ from app.discover.entry_candidates import (
     _planning_candidates,
 )
 from app.discover.filters import (
+    DEFAULT_BLOCKED_STATUSES,
     dedupe_candidates,
     exclude_tracked_items,
     get_feedback_keys_by_media_type,
@@ -58,6 +59,7 @@ from app.discover.profile import (
 )
 from app.discover.provider_candidates import (
     _mal_anime_fallback_candidates,
+    _mal_anime_ranking_candidates,
     _provider_row_candidates,
 )
 from app.discover.registry import ALL_MEDIA_KEY, DISCOVER_MEDIA_TYPES, get_rows
@@ -108,6 +110,7 @@ from app.models import (
     DiscoverFeedbackType,
     Item,
     MediaTypes,
+    Sources,
     Status,
 )
 
@@ -123,8 +126,8 @@ STALE_REFRESH_LOCK_SECONDS = 10 * 60
 COMFORT_LIBRARY_ENTRY_LIMIT = 1500
 ROW_CANDIDATE_BUFFER_MULTIPLIER = 5
 TOP_PICKS_MAX_ANCHORS = 5
-TOP_PICKS_PLANNING_MAX_VISIBLE = 6
-TOP_PICKS_PROVIDER_MIN_VISIBLE = 4
+TOP_PICKS_PLANNING_MAX_VISIBLE = 2
+TOP_PICKS_PROVIDER_MIN_VISIBLE = 10
 ARTWORK_HYDRATION_ITEMS_PER_ROW = MAX_ITEMS_PER_ROW * 2
 FIVE_ROW_DISCOVER_KEYS = {
     "trending_right_now",
@@ -351,45 +354,97 @@ def _top_picks_provider_pool(
     user,
     row_key: str,
     profile_payload: dict,
+    *,
+    media_type: str = MediaTypes.MOVIE.value,
 ) -> list[CandidateItem]:
-    """Provider-sourced new-to-you movie candidates for Top Picks.
+    """Provider-sourced new-to-you candidates for Top Picks.
 
-    Blends similar-to-favorite titles (anchored on the user's own top movies)
-    with taste-matched genre discovery, then removes tracked/hidden titles and
-    hydrates metadata from local Item rows so family-fit scoring can see them.
+    Uses TMDB related/genre discovery for movies and TV, cached MAL rankings
+    (plus TMDB-sourced anime anchors) for anime, and existing cached provider
+    row pools for all other media types — no Trakt requirement. Removes
+    tracked/hidden titles and hydrates metadata from local Item rows.
     """
-    media_type = MediaTypes.MOVIE.value
-    anchors = _select_top_picks_anchors(
-        user,
-        media_type,
-        max_anchors=TOP_PICKS_MAX_ANCHORS,
-    )
-    related = _related_candidates_for_anchors(
-        anchors,
-        media_type,
-        row_key=row_key,
-        source_reason="Because you watched {anchor_title}",
-    )
-    for candidate in related:
-        candidate.score_breakdown["pool_source"] = "similar_to_favorite"
+    if media_type in {MediaTypes.MOVIE.value, MediaTypes.TV.value}:
+        max_anchors = (
+            TOP_PICKS_MAX_ANCHORS if media_type == MediaTypes.MOVIE.value else 3
+        )
+        anchors = _select_top_picks_anchors(
+            user,
+            media_type,
+            max_anchors=max_anchors,
+        )
+        related = _related_candidates_for_anchors(
+            anchors,
+            media_type,
+            row_key=row_key,
+            source_reason="Because you watched {anchor_title}",
+        )
+        for candidate in related:
+            candidate.score_breakdown["pool_source"] = "similar_to_favorite"
 
-    top_genres = _top_profile_genres(profile_payload, limit=3)
-    discovery = _genre_discovery_candidates(
-        media_type,
-        row_key,
-        profile_payload,
-        genres=top_genres,
-        apply_scoring=False,
-    )
-    genre_label = "/".join(genre.title() for genre in top_genres[:2])
-    target_genres_lower = [genre.lower() for genre in top_genres]
-    for candidate in discovery:
-        candidate.score_breakdown["pool_source"] = "taste_discovery"
-        candidate.score_breakdown["taste_discovery_target_genres"] = target_genres_lower
-        if genre_label:
-            candidate.source_reason = f"Matches your {genre_label} taste"
+        top_genres = _top_profile_genres(profile_payload, limit=3)
+        discovery = _genre_discovery_candidates(
+            media_type,
+            row_key,
+            profile_payload,
+            genres=top_genres,
+            apply_scoring=False,
+        )
+        genre_label = "/".join(genre.title() for genre in top_genres[:2])
+        target_genres_lower = [genre.lower() for genre in top_genres]
+        for candidate in discovery:
+            candidate.score_breakdown["pool_source"] = "taste_discovery"
+            candidate.score_breakdown["taste_discovery_target_genres"] = (
+                target_genres_lower
+            )
+            if genre_label:
+                candidate.source_reason = f"Matches your {genre_label} taste"
 
-    provider_pool = _merge_unique_candidates(related, discovery)
+        provider_pool = _merge_unique_candidates(related, discovery)
+    elif media_type == MediaTypes.ANIME.value:
+        anchors = [
+            anchor
+            for anchor in _select_top_picks_anchors(
+                user,
+                media_type,
+                max_anchors=3,
+            )
+            if getattr(anchor.item, "source", None) == Sources.TMDB.value
+        ]
+        related = _related_candidates_for_anchors(
+            anchors,
+            media_type,
+            row_key=row_key,
+            source_reason="Because you watched {anchor_title}",
+        )
+        for candidate in related:
+            candidate.score_breakdown["pool_source"] = "similar_to_favorite"
+
+        mal_popular = _mal_anime_ranking_candidates(
+            ranking_type="bypopularity",
+            row_key=row_key,
+            source_reason="MAL popular ranking",
+            limit=100,
+        )
+        mal_airing = _mal_anime_ranking_candidates(
+            ranking_type="airing",
+            row_key=row_key,
+            source_reason="MAL airing ranking",
+            limit=100,
+        )
+        discovery = _merge_unique_candidates(mal_popular, mal_airing)
+        for candidate in discovery:
+            candidate.score_breakdown["pool_source"] = "taste_discovery"
+
+        provider_pool = _merge_unique_candidates(related, discovery)
+    else:
+        popular = _provider_row_candidates(media_type, "all_time_greats_unseen")
+        trending = _provider_row_candidates(media_type, "trending_right_now")
+        provider_pool = _merge_unique_candidates(popular, trending)
+        for candidate in provider_pool:
+            candidate.row_key = row_key
+            candidate.score_breakdown["pool_source"] = "taste_discovery"
+
     if not provider_pool:
         return []
 
@@ -400,7 +455,12 @@ def _top_picks_provider_pool(
         feedback_type=DiscoverFeedbackType.NOT_INTERESTED.value,
     )
     provider_pool = exclude_tracked_items(provider_pool, excluded_keys)
-    return _hydrate_movie_candidates_from_items(provider_pool)
+    if media_type in BEHAVIOR_FIRST_MEDIA_TYPES:
+        return _hydrate_movie_candidates_from_items(
+            provider_pool,
+            media_type=media_type,
+        )
+    return provider_pool
 
 
 def _top_picks_candidates(
@@ -414,17 +474,21 @@ def _top_picks_candidates(
     )
     for candidate in candidates:
         candidate.score_breakdown["pool_source"] = "planning"
-    if media_type == MediaTypes.MOVIE.value:
-        candidates = _merge_unique_candidates(
-            candidates,
-            _top_picks_provider_pool(user, row_key, profile_payload),
-        )
-        today = timezone.localdate()
-        candidates = [
-            candidate
-            for candidate in candidates
-            if _candidate_release_status(candidate, today=today) != "upcoming"
-        ]
+    candidates = _merge_unique_candidates(
+        candidates,
+        _top_picks_provider_pool(
+            user,
+            row_key,
+            profile_payload,
+            media_type=media_type,
+        ),
+    )
+    today = timezone.localdate()
+    candidates = [
+        candidate
+        for candidate in candidates
+        if _candidate_release_status(candidate, today=today) != "upcoming"
+    ]
     score_candidates(candidates, profile_payload)
     recent_history_tag_coverage = _recent_completed_tag_coverage(
         user,
@@ -440,8 +504,7 @@ def _top_picks_candidates(
     _apply_top_picks_confidence(
         candidates, profile_payload, media_type=media_type, user=user
     )
-    if media_type == MediaTypes.MOVIE.value:
-        _apply_top_picks_source_quotas(candidates)
+    _apply_top_picks_source_quotas(candidates)
     return candidates
 
 
@@ -488,9 +551,10 @@ def _apply_top_picks_source_quotas(
     """Guarantee freshness in the visible slice of Top Picks.
 
     Walks the ranked pool filling the visible window with planning entries
-    capped at ``planning_max`` and provider-sourced titles guaranteed at least
-    ``provider_min`` slots when supply exists. Deferred items keep score order
-    behind the visible window (they land in the row's reserve).
+    strictly capped at ``planning_max`` and provider-sourced titles guaranteed
+    at least ``provider_min`` slots when supply exists. Excess planning entries
+    are dropped so cross-row dedupe cannot shift extra planning items into the
+    visible window; deferred provider items keep score order in the reserve.
     """
     if len(candidates) <= 1:
         return candidates
@@ -504,23 +568,22 @@ def _apply_top_picks_source_quotas(
     provider_target = min(provider_min, provider_supply)
 
     selected: list[CandidateItem] = []
-    deferred: list[CandidateItem] = []
+    deferred_provider: list[CandidateItem] = []
     planning_count = 0
     provider_count = 0
     for candidate in candidates:
-        if len(selected) >= visible:
-            deferred.append(candidate)
-            continue
         is_planning = pool_source(candidate) == "planning"
+        if len(selected) >= visible:
+            if not is_planning:
+                deferred_provider.append(candidate)
+            continue
         slots_left = visible - len(selected)
         provider_needed = max(0, provider_target - provider_count)
-        if is_planning and planning_count >= planning_max and provider_supply:
+        if is_planning and planning_count >= planning_max:
             candidate.score_breakdown["source_quota_action"] = "deferred"
-            deferred.append(candidate)
             continue
         if is_planning and slots_left <= provider_needed:
             candidate.score_breakdown["source_quota_action"] = "deferred"
-            deferred.append(candidate)
             continue
         candidate.score_breakdown["source_quota_action"] = "selected"
         selected.append(candidate)
@@ -529,18 +592,19 @@ def _apply_top_picks_source_quotas(
         else:
             provider_count += 1
 
-    if len(selected) < visible and deferred:
-        # Thin supply on one side: relax the quota rather than starve the row.
-        refill = deferred[: visible - len(selected)]
+    if len(selected) < visible and deferred_provider:
+        # Thin supply in the visible window: backfill from provider reserve only
+        # so planning entries never exceed planning_max.
+        refill = deferred_provider[: visible - len(selected)]
         for candidate in refill:
             candidate.score_breakdown["source_quota_action"] = "relaxed_fill"
         selected.extend(refill)
-        deferred = deferred[len(refill) :]
+        deferred_provider = deferred_provider[len(refill) :]
 
-    for candidate in deferred:
+    for candidate in deferred_provider:
         if candidate.score_breakdown.get("source_quota_action") != "deferred":
             candidate.score_breakdown["source_quota_action"] = "reserve"
-    candidates[:] = selected + deferred
+    candidates[:] = selected + deferred_provider
     return candidates
 
 
@@ -840,11 +904,9 @@ def _blocked_statuses_for_row(row_definition: RowDefinition) -> set[str] | None:
         "all_time_greats_unseen",
         "coming_soon",
     }:
-        return {
-            Status.COMPLETED.value,
-            Status.DROPPED.value,
-            Status.PLANNING.value,
-        }
+        return set(DEFAULT_BLOCKED_STATUSES)
+    if row_definition.key == "top_picks_for_you":
+        return DEFAULT_BLOCKED_STATUSES - {Status.PLANNING.value}
     return None
 
 

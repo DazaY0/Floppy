@@ -290,6 +290,8 @@ def _planning_candidates(
 
 def _hydrate_movie_candidates_from_items(
     candidates: list[CandidateItem],
+    *,
+    media_type: str = MediaTypes.MOVIE.value,
 ) -> list[CandidateItem]:
     """Enrich provider-sourced movie candidates from local Item rows.
 
@@ -314,7 +316,7 @@ def _hydrate_movie_candidates_from_items(
     items_by_key = {
         (item.source, str(item.media_id)): item
         for item in Item.objects.filter(
-            media_type=MediaTypes.MOVIE.value,
+            media_type=media_type,
             source__in=sources,
             media_id__in=media_ids,
         )
