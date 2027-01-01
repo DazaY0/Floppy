@@ -12,14 +12,15 @@ import time
 from contextlib import suppress
 from ipaddress import ip_address
 from pathlib import Path
-from urllib.parse import urljoin, urlparse
+from urllib.parse import quote, urljoin, urlparse
 
 import requests
 from django.conf import settings
 from django.core.cache import cache
 from django.core.signing import BadSignature, Signer
 from django.http import FileResponse, HttpResponse, HttpResponseNotFound
-from django.urls import reverse
+from django.urls import get_script_prefix, reverse
+from django.utils.http import RFC3986_SUBDELIMS, escape_leading_slashes
 
 from app import local_covers
 from app.models.application_settings import ApplicationSettings
@@ -228,13 +229,28 @@ def _requires_proxy(url):
     return is_screenscraper_url(url)
 
 
+def _worker_image_cache_path(token: str) -> str:
+    """Build the ``image_cache`` path directly when running with ``config.celery_urls``."""
+    prefix = get_script_prefix()
+    if prefix == "/" and settings.FORCE_SCRIPT_NAME:
+        prefix = settings.FORCE_SCRIPT_NAME.rstrip("/") + "/"
+    return escape_leading_slashes(
+        quote(f"{prefix}image-cache/{token}", safe=RFC3986_SUBDELIMS + "/~:@"),
+    )
+
+
 def rewrite_image_url(url, request=None):
     """Rewrite an approved image URL to Floppy when caching is enabled."""
     if local_covers.is_local(url):
         return request.build_absolute_uri(url) if request is not None else url
     if not is_approved_url(url) or not (is_enabled() or _requires_proxy(url)):
         return url
-    path = reverse("image_cache", kwargs={"token": _token_for_url(url)})
+    token = _token_for_url(url)
+    path = (
+        _worker_image_cache_path(token)
+        if settings.ROOT_URLCONF == "config.celery_urls"
+        else reverse("image_cache", kwargs={"token": token})
+    )
     if request is not None:
         return request.build_absolute_uri(path)
     return path

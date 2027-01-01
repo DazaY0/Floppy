@@ -1431,7 +1431,7 @@ class WorkerUrlconfSyncTests(StatisticsSyncTestCase):
             media_type=MediaTypes.MOVIE.value,
             title="Worker Artwork Movie",
             runtime_minutes=120,
-            image="https://example.com/movie-poster.jpg",
+            image="https://image.tmdb.org/t/p/w500/movie-poster.jpg",
             genres=["Drama"],
         )
         Movie.objects.create(
@@ -1446,7 +1446,7 @@ class WorkerUrlconfSyncTests(StatisticsSyncTestCase):
             source=Sources.IGDB.value,
             media_type=MediaTypes.GAME.value,
             title="Worker Platform Game",
-            image="https://example.com/game-cover.jpg",
+            image="https://images.igdb.com/igdb/image/upload/t_cover_big/game-cover.jpg",
             platforms=["PlayStation 5"],
             genres=["RPG"],
         )
@@ -1459,7 +1459,10 @@ class WorkerUrlconfSyncTests(StatisticsSyncTestCase):
             score=9,
         )
 
-        with override_settings(ROOT_URLCONF="config.celery_urls"):
+        with (
+            override_settings(ROOT_URLCONF="config.celery_urls"),
+            patch("app.image_cache.is_enabled", return_value=True),
+        ):
             result = statistics_sync.run_sync(self.user.id)
 
         self.assertEqual(result["status"], "done")
@@ -1470,6 +1473,7 @@ class WorkerUrlconfSyncTests(StatisticsSyncTestCase):
         self.assertIn("worker-game-1", platforms[0]["contributors"][0]["href"])
         rankings = all_time["rankings"]["content"]
         self.assertTrue(rankings["movie"][0]["href"].startswith("/details/"))
+        self.assertTrue(rankings["movie"][0]["image"].startswith("/image-cache/"))
 
     def test_worker_reverse_matches_django_reverse_for_all_routes(self):
         from app.templatetags import app_tags
@@ -1570,6 +1574,8 @@ class WorkerUrlconfSyncTests(StatisticsSyncTestCase):
                 None,
                 {"source": "tmdb", "studio_id": "42", "name": "a24"},
             ),
+            ("image_cache", None, {"token": "abc123"}),
+            ("local_cover", None, {"name": "cover.webp"}),
             ("history", None, None),
             ("home", None, None),
         ]
@@ -1581,6 +1587,25 @@ class WorkerUrlconfSyncTests(StatisticsSyncTestCase):
                 with override_settings(ROOT_URLCONF="config.celery_urls"):
                     actual = app_tags.reverse(name, args=args, kwargs=kwargs)
                 self.assertEqual(actual, expected)
+
+        from app import image_cache
+
+        sample_url = "https://image.tmdb.org/t/p/w500/test.jpg"
+        with patch("app.image_cache.is_enabled", return_value=True):
+            with override_settings(ROOT_URLCONF="config.urls"):
+                expected_img = image_cache.rewrite_image_url(sample_url)
+            with override_settings(ROOT_URLCONF="config.celery_urls"):
+                actual_img = image_cache.rewrite_image_url(sample_url)
+            self.assertEqual(actual_img, expected_img)
+            with override_settings(
+                ROOT_URLCONF="config.celery_urls",
+                FORCE_SCRIPT_NAME="/floppy",
+            ):
+                self.assertTrue(
+                    image_cache.rewrite_image_url(sample_url).startswith(
+                        "/floppy/image-cache/"
+                    )
+                )
 
         with override_settings(
             ROOT_URLCONF="config.celery_urls",

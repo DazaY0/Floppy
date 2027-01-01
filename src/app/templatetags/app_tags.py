@@ -88,6 +88,10 @@ def _worker_reverse(viewname, args=None, kwargs=None) -> str | None:
             path = f"person/{kw['source']}/{kw['person_id']}/{kw['name']}"
         elif viewname == "studio_detail":
             path = f"studio/{kw['source']}/{kw['studio_id']}/{kw['name']}"
+        elif viewname == "image_cache":
+            path = f"image-cache/{kw['token']}"
+        elif viewname == "local_cover":
+            path = f"covers/{kw['name']}"
         elif viewname == "history":
             path = "history"
         elif viewname == "home":

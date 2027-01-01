@@ -32,9 +32,12 @@ import django
 django.setup()
 from django.conf import settings
 
+from app import image_cache
 from app.templatetags import app_tags
 from integrations import plex_cover
 from integrations.imports import trakt
+
+image_cache.is_enabled = lambda: True
 
 print(json.dumps({
     "urlconf": settings.ROOT_URLCONF,
@@ -54,6 +57,9 @@ print(json.dumps({
         "artist_name": "Radiohead",
     }),
     "podcast_url": app_tags.reverse("podcast_show_detail", args=[7]),
+    "image_cache_url": image_cache.rewrite_image_url(
+        "https://image.tmdb.org/t/p/w500/test.jpg",
+    ),
 }))
 """
         environment = os.environ.copy()
@@ -92,3 +98,4 @@ print(json.dumps({
             "/details/music/artist/12/radiohead/album/34/ok-computer/",
         )
         self.assertEqual(built["podcast_url"], "/podcast/show/7/")
+        self.assertTrue(built["image_cache_url"].startswith("/image-cache/"))
